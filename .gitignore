@@ -1,0 +1,7 @@
+# ห้าม commit ข้อมูลจริง (repo นี้เป็น public)
+Uploads/
+*.csv
+*.xlsx
+*.xls
+*backup*.json
+.DS_Store
