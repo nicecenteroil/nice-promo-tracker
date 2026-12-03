@@ -32,11 +32,7 @@
         <label for="role-select"><i data-lucide="shield"></i> สิทธิ์ผู้ใช้งาน:</label>
         <select id="role-select" class="role-select-dropdown">
           <option value="admin">ผู้ดูแลระบบ (Admin)</option>
-          <option value="DSR-KAN">DSR กร (อุทัยธานี-ชัยนาท)</option>
-          <option value="DSR-ANN">DSR แอน (นครสวรรค์ 2)</option>
-          <option value="DSR-NA">DSR นา (สุพรรณบุรี 1)</option>
-          <option value="DSR-MUD">DSR มัดหมี่ (นครสวรรค์ 1)</option>
-          <option value="DSR-NUCH">DSR นุช (สุพรรณบุรี 2)</option>
+          <!-- รายชื่อ DSR เติมจากข้อมูลขายจริง (populateRoleSelect ใน app.js) -->
         </select>
       </div>
       
@@ -227,9 +223,6 @@
               </label>
             </div>
 
-            <button class="btn btn-primary" id="open-add-customer-modal-btn">
-              <i data-lucide="plus"></i> เพิ่มร้านค้าใหม่
-            </button>
           </div>
 
           <div class="table-container">

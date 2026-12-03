@@ -36,9 +36,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load User Role Preference
   currentRole = localStorage.getItem('castrol_active_role') || 'admin';
-  if (roleSelect) {
-    roleSelect.value = currentRole;
-  }
+  populateRoleSelect();
   
   setupEventListeners();
   applyRolePermissions(currentRole);
@@ -95,7 +93,21 @@ function updateCloudStatusUI(state, message) {
   }
 }
 
+// เติมรายชื่อ DSR ในตัวเลือกสิทธิ์ผู้ใช้จากข้อมูลขายจริง
+function populateRoleSelect() {
+  if (!roleSelect) return;
+  const dsrs = db.getDSRs();
+  if (currentRole !== 'admin' && !dsrs.some(d => String(d.id) === currentRole)) {
+    currentRole = 'admin';
+    localStorage.setItem('castrol_active_role', 'admin');
+  }
+  roleSelect.innerHTML = '<option value="admin">ผู้ดูแลระบบ (Admin)</option>' +
+    dsrs.map(d => `<option value="${String(d.id).replace(/"/g, '&quot;')}">DSR ${d.name}</option>`).join('');
+  roleSelect.value = currentRole;
+}
+
 function refreshAllActiveViews() {
+  populateRoleSelect();
   updateApprovalBadgeCount();
   switchTab(currentTab);
 }
@@ -117,7 +129,7 @@ function applyRolePermissions(role) {
   const navSettings = document.getElementById('nav-settings');
   const dashToApprovalBtn = document.getElementById('dashboard-to-approval-btn');
 
-  const isDsr = role.startsWith('DSR-');
+  const isDsr = role !== 'admin';
   
   if (isDsr) {
     const dsrs = db.getDSRs();
@@ -221,7 +233,7 @@ function setupEventListeners() {
   setupClaimCustomerFilter();
 
   // Open Add Customer Modal
-  document.getElementById('open-add-customer-modal-btn').addEventListener('click', () => {
+  document.getElementById('open-add-customer-modal-btn')?.addEventListener('click', () => {
     openModal('add-customer-modal');
     populateDsrDropdown('new-cust-dsr');
   });
@@ -626,7 +638,7 @@ function renderCustomers() {
   const tbody = document.getElementById('customers-list-tbody');
   tbody.innerHTML = '';
 
-  const isDsr = currentRole.startsWith('DSR-');
+  const isDsr = currentRole !== 'admin';
 
   const filtered = customers.filter(c => {
     // DSR-specific customer view scoping
@@ -708,9 +720,6 @@ function renderCustomers() {
       <td class="${remainingClass}" style="font-weight:700;">${Math.round(stats.remaining).toLocaleString('th-TH')} ฿</td>
       <td>
         <div class="action-btn-group">
-          <button class="btn btn-sm btn-success" onclick="openEarnModal('${c.id}')">
-            <i data-lucide="plus-circle" style="width:12px;height:12px;"></i> สะสมงบ
-          </button>
           <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${c.id}')">
             <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
           </button>
@@ -1205,7 +1214,7 @@ function handleClaimFormSubmit(e) {
 // DELIVERY FLOW & PHOTO UPLOAD LOGIC
 // ==========================================
 function renderPendingDeliveries() {
-  const isDsr = currentRole.startsWith('DSR-');
+  const isDsr = currentRole !== 'admin';
   const txns = db.getTransactions().filter(t => t.type === 'claim' && t.status === 'approved_delivery');
   const customers = db.getCustomers();
   const dsrs = db.getDSRs();
@@ -1913,9 +1922,6 @@ function renderDsrDetails() {
           <td class="${remainingClass}" style="font-weight:700;">${Math.round(stats.remaining).toLocaleString('th-TH')} ฿</td>
           <td>
             <div class="action-btn-group">
-              <button class="btn btn-sm btn-success" onclick="openEarnModal('${c.id}')">
-                <i data-lucide="plus-circle" style="width:12px;height:12px;"></i> สะสมงบ
-              </button>
               <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${c.id}')">
                 <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
               </button>
@@ -2290,7 +2296,12 @@ function handleSalesRawCsvUpload(e) {
 
   const reader = new FileReader();
   reader.onload = async (evt) => {
-    const csvText = evt.target.result;
+    // ไฟล์ export จาก Access เป็นภาษาไทยแบบ Windows-874 ถ้าอ่านแบบ UTF-8 แล้วเพี้ยนให้ถอดใหม่
+    const buf = evt.target.result;
+    let csvText = new TextDecoder('utf-8').decode(buf);
+    if (csvText.includes('\uFFFD')) {
+      csvText = new TextDecoder('windows-874').decode(buf);
+    }
     showToast('กำลังประมวลผลไฟล์ CSV', `กำลังคำนวณโปรโมชั่นจากไฟล์ ${file.name}...`, 'info');
     const res = await db.syncPromosFromSalesRaw({ csvText, startMonth: 10 });
     if (res.ok) {
@@ -2307,7 +2318,7 @@ function handleSalesRawCsvUpload(e) {
     }
     e.target.value = '';
   };
-  reader.readAsText(file, 'utf-8');
+  reader.readAsArrayBuffer(file);
 }
 
 function renderPromoAuditTab() {

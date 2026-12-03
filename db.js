@@ -27,13 +27,26 @@ export const SALES_RAW_SHEET_URL = `https://docs.google.com/spreadsheets/d/${SAL
 
 export const OPENING_DATE = '2026-09-30';
 export const OPENING_PERIOD = '2026-09';
-const MANUAL_ENTRY_TYPES = ['OPENING', 'EARN_DISCOUNT', 'ADJUST', 'REVERSAL'];
+// เงินสะสมเกิดจากโปรที่มีของแถมแล้วไม่ได้แถมเท่านั้น (EARN_FOC อัตโนมัติ) — คีย์มือได้แค่ยอดยกมา/ปรับยอด/กลับรายการ
+const MANUAL_ENTRY_TYPES = ['OPENING', 'ADJUST', 'REVERSAL'];
+
+// ข้อมูลขายที่ใช้: ทุกร้านของ DSR + ร้านในชื่อ SUP เฉพาะรหัสที่ระบุ
+const ALLOWED_SUP_CUSTOMERS = ['112-317']; // หจก. ธิติบริการลพบุรี
+
+export function filterSalesRows(rows) {
+  return (rows || []).filter(r => {
+    const sale = String(r['เซล'] || '').trim();
+    if (!sale.toUpperCase().startsWith('SUP')) return true;
+    const custId = String(r['รหัสหลัก'] || r.customerId || '').trim();
+    return ALLOWED_SUP_CUSTOMERS.includes(custId);
+  });
+}
 const SPENT_STATUSES = ['approved', 'approved_delivery', 'delivered'];
 
 export const ENTRY_TYPE_LABELS = {
   OPENING: 'ยอดยกมา',
   EARN_FOC: 'ค้างแถม (คำนวณอัตโนมัติ)',
-  EARN_DISCOUNT: 'ส่วนลดค้างให้',
+  EARN_DISCOUNT: 'ส่วนลดค้างให้ (เลิกใช้)',
   SPEND: 'ซื้อของให้ลูกค้า',
   ADJUST: 'ปรับยอด',
   REVERSAL: 'กลับรายการ'
@@ -331,32 +344,20 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
       }
     }
 
-    const evalResult = evaluatePromotionsFromSalesRaw(rawRows, { startMonth, year: 2026 });
+    const salesRows = filterSalesRows(rawRows);
+    const evalResult = evaluatePromotionsFromSalesRaw(salesRows, { startMonth, year: 2026 });
     const closedSet = getClosedPeriodSet();
 
-    // 1. ผสาน DSRs (เพิ่มคนใหม่ที่เจอใน sales_raw)
-    const dsrMap = new Map(getDSRs().map(d => [String(d.id), d]));
-    evalResult.discoveredDSRs.forEach(d => {
-      if (!dsrMap.has(String(d.id))) dsrMap.set(String(d.id), d);
-    });
-    saveDSRs(Array.from(dsrMap.values()));
+    // 1. DSRs = ตามที่พบใน sales_raw เท่านั้น (เก็บ phone/pin เดิมไว้)
+    const oldDsrs = new Map(getDSRs().map(d => [String(d.id), d]));
+    saveDSRs(evalResult.discoveredDSRs.map(d => ({ ...d, ...(oldDsrs.get(String(d.id)) || {}), name: d.name })));
 
-    // 2. ผสานร้านค้า — อัปเดต DSR/จังหวัด/segment ตาม sales_raw ล่าสุด
-    const custMap = new Map(getCustomers().map(c => [String(c.id), c]));
-    evalResult.discoveredCustomers.forEach(c => {
-      const cur = custMap.get(String(c.id));
-      if (!cur) {
-        custMap.set(String(c.id), c);
-      } else {
-        custMap.set(String(c.id), {
-          ...cur,
-          dsrId: c.dsrId || cur.dsrId,
-          province: c.province || cur.province,
-          segment: c.segment || cur.segment
-        });
-      }
-    });
-    saveCustomers(Array.from(custMap.values()));
+    // 2. ร้านค้า = ตามที่พบใน sales_raw เท่านั้น (อัปเดต DSR/จังหวัด/segment ล่าสุด เก็บที่อยู่เดิมไว้)
+    const oldCusts = new Map(getCustomers().map(c => [String(c.id), c]));
+    saveCustomers(evalResult.discoveredCustomers.map(c => {
+      const cur = oldCusts.get(String(c.id)) || {};
+      return { ...cur, ...c, address: cur.address || c.address };
+    }));
 
     // 3. แปลงรายการสะสมอัตโนมัติเป็นแถว Ledger (เฉพาะโปรรายเดือนของงวดที่ยังเปิด)
     const auditPeriodById = new Map(evalResult.auditRecords.map(a => [String(a.id), String(a.periodKey || '')]));
@@ -406,6 +407,8 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
     return {
       ok: true,
       ...evalResult,
+      processedRowsCount: salesRows.length,
+      excludedRowsCount: rawRows.length - salesRows.length,
       postedCount: autoLedgerEntries.length,
       projectedCount
     };
@@ -769,8 +772,8 @@ export function deliverClaim(claimId, deliveryPhotoUrl) {
 }
 
 /**
- * ตัวแปลงจาก API เดิมของหน้าจอ (earn/claim) ไปเป็น Ledger/Claims
- * - earn ที่คีย์มือ -> EARN_DISCOUNT (ยอด = promoVal ที่หน้าจอคำนวณ)
+ * ตัวแปลงจาก API เดิมของหน้าจอ (claim) ไปเป็น Claims
+ * - earn คีย์มือไม่รองรับแล้ว (เงินสะสมมาจากค้างแถมอัตโนมัติเท่านั้น)
  * - claim -> ใบเบิกรออนุมัติ
  */
 export function addTransaction(txn) {
@@ -785,15 +788,7 @@ export function addTransaction(txn) {
     });
     return { ...txn, id: claim.id, status: 'pending' };
   }
-  const entry = addLedgerEntry({
-    customerId: txn.customerId,
-    dsrId: txn.dsrId,
-    date: txn.date,
-    entryType: 'EARN_DISCOUNT',
-    amount: txn.promoVal,
-    note: txn.description
-  });
-  return { ...txn, id: entry.id, status: 'approved' };
+  throw new Error('ไม่รองรับการคีย์เงินสะสมด้วยมือ — เงินสะสมคำนวณจากโปรที่ไม่ได้แถมเท่านั้น');
 }
 
 // ==========================================
