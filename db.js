@@ -319,7 +319,9 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
       if (gasUrl) {
         try {
           const sep = gasUrl.includes('?') ? '&' : '?';
-          const res = await fetch(`${gasUrl}${sep}action=fetchSalesRaw&startMonth=${startMonth}&t=${Date.now()}`, {
+          // ดึงย้อนหลัง 3 เดือนก่อน startMonth เพื่อใช้ตรวจร้าน GO DEEP (ไม่ซื้อเกิน 3 เดือน)
+          const historyStart = Math.max(1, startMonth - 3);
+          const res = await fetch(`${gasUrl}${sep}action=fetchSalesRaw&startMonth=${historyStart}&t=${Date.now()}`, {
             method: 'GET',
             redirect: 'follow'
           });
@@ -345,7 +347,12 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
     }
 
     const salesRows = filterSalesRows(rawRows);
-    const evalResult = evaluatePromotionsFromSalesRaw(salesRows, { startMonth, year: 2026 });
+    // goDeepOverride ในชีต Customers: GODEEP / REGULAR (ว่าง = ให้ระบบตรวจจากประวัติซื้อ)
+    const goDeepOverrides = {};
+    getCustomers().forEach(c => {
+      if (c.goDeepOverride) goDeepOverrides[String(c.id)] = c.goDeepOverride;
+    });
+    const evalResult = evaluatePromotionsFromSalesRaw(salesRows, { startMonth, year: 2026, goDeepOverrides });
     const closedSet = getClosedPeriodSet();
 
     // 1. DSRs = ตามที่พบใน sales_raw เท่านั้น (เก็บ phone/pin เดิมไว้)
@@ -402,12 +409,12 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
       throw new Error(cloudRes.error || 'บันทึกผลคำนวณลง Google Sheets ไม่สำเร็จ');
     }
 
-    const projectedCount = newAudit.filter(a => isQuarterKey(a.periodKey) && Number(a.netAccumulatedValue) > 0).length;
+    const projectedCount = newAudit.filter(a => isQuarterKey(a.periodKey) && Number(a.netAccumulatedValue) !== 0).length;
     notifySyncStatus('synced', `คำนวณโปรโมชั่นสำเร็จ (ลงบัญชี ${autoLedgerEntries.length} รายการ, คาดการณ์รายไตรมาส ${projectedCount} รายการ)`);
     return {
       ok: true,
       ...evalResult,
-      processedRowsCount: salesRows.length,
+      processedRowsCount: evalResult.processedRowsCount,
       excludedRowsCount: rawRows.length - salesRows.length,
       postedCount: autoLedgerEntries.length,
       projectedCount

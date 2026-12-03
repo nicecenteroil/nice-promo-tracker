@@ -93,6 +93,13 @@ function updateCloudStatusUI(state, message) {
   }
 }
 
+// ป้ายร้าน GO DEEP (ร้านใหม่ / ไม่ซื้อเกิน 3 เดือน) — AUTO = ระบบตรวจจากประวัติซื้อ, กำหนดเอง = คอลัมน์ goDeepOverride ในชีต Customers
+function goDeepBadge(c) {
+  if (c.program !== 'GODEEP') return '';
+  const src = c.programSource === 'MANUAL' ? 'กำหนดเอง' : 'ระบบตรวจพบ';
+  return ` <span class="status-tag pending" title="GO DEEP (${src})" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">GO DEEP</span>`;
+}
+
 // เติมรายชื่อ DSR ในตัวเลือกสิทธิ์ผู้ใช้จากข้อมูลขายจริง
 function populateRoleSelect() {
   if (!roleSelect) return;
@@ -671,7 +678,7 @@ function renderCustomers() {
     // Filter Zero Accumulated Budget
     let matchesZeroBudget = true;
     if (hideZeroBudget) {
-      matchesZeroBudget = stats.accumulated > 0;
+      matchesZeroBudget = stats.accumulated !== 0 || stats.remaining !== 0;
     }
 
     return matchesSearch && matchesProvince && matchesSegment && matchesZeroBudget;
@@ -697,7 +704,7 @@ function renderCustomers() {
     // Check for pending deliveries
     const txns = db.getTransactions();
     const hasPendingDelivery = txns.some(t => t.customerId === c.id && t.type === 'claim' && t.status === 'approved_delivery');
-    const deliveryBadge = hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">รอส่งมอบ</span>` : '';
+    const deliveryBadge = (hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">รอส่งมอบ</span>` : '') + goDeepBadge(c);
 
     // Badge styling for customer segment
     let segmentBadge = '';
@@ -1901,7 +1908,7 @@ function renderDsrDetails() {
         
         // Check for pending deliveries
         const hasPendingDelivery = txns.some(t => t.customerId === c.id && t.type === 'claim' && t.status === 'approved_delivery');
-        const deliveryBadge = hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left:4px;">รอส่งมอบ</span>` : '';
+        const deliveryBadge = (hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left:4px;">รอส่งมอบ</span>` : '') + goDeepBadge(c);
         
         let segmentBadge = '';
         if (c.segment === 'ทั้งคู่') {
@@ -2332,11 +2339,17 @@ function renderPromoAuditTab() {
   let totalEntitled = 0;
   let totalFoc = 0;
   let totalNet = 0;
+  let totalOver = 0;
+  let overCount = 0;
 
   allAudit.forEach(a => {
     totalEntitled += Number(a.entitledValue || 0);
     totalFoc += Number(a.actualFocValue || 0);
     totalNet += Number(a.netAccumulatedValue || 0);
+    if (Number(a.netAccumulatedValue || 0) < 0) {
+      totalOver += Number(a.netAccumulatedValue || 0);
+      overCount += 1;
+    }
   });
 
   const statCountEl = document.getElementById('audit-stat-count');
@@ -2347,11 +2360,14 @@ function renderPromoAuditTab() {
   if (statCountEl) statCountEl.innerHTML = `${allAudit.length.toLocaleString('th-TH')} <span class="currency">รายการ</span>`;
   if (statEntitledEl) statEntitledEl.innerHTML = `${Math.round(totalEntitled).toLocaleString('th-TH')} <span class="currency">฿</span>`;
   if (statFocEl) statFocEl.innerHTML = `${Math.round(totalFoc).toLocaleString('th-TH')} <span class="currency">฿</span>`;
-  if (statNetEl) statNetEl.innerHTML = `${Math.round(totalNet).toLocaleString('th-TH')} <span class="currency">฿</span>`;
+  if (statNetEl) {
+    statNetEl.innerHTML = `${Math.round(totalNet).toLocaleString('th-TH')} <span class="currency">฿</span>` +
+      (overCount > 0 ? `<div class="text-danger text-xs" style="font-weight:600;">รวมแถมเกิน ${overCount} รายการ ${Math.round(totalOver).toLocaleString('th-TH')} ฿</div>` : '');
+  }
 
   // กรองรายการตามตัวกรอง
   const filtered = allAudit.filter(a => {
-    if (onlyUnclaimed && Number(a.netAccumulatedValue || 0) <= 0) return false;
+    if (onlyUnclaimed && Number(a.netAccumulatedValue || 0) === 0) return false;
     if (periodVal && a.periodKey !== periodVal) return false;
     if (promoVal) {
       if (promoVal === 'MCO') {
@@ -2407,11 +2423,11 @@ function renderPromoAuditTab() {
           <div>${a.actualText}</div>
           ${Number(a.actualFocValue || 0) > 0 ? `<div class="text-muted text-xs">(-${Number(a.actualFocValue || 0).toLocaleString('th-TH')} ฿)</div>` : ''}
         </td>
-        <td class="text-sm" style="color: ${netVal > 0 ? 'var(--color-warning)' : 'var(--text-muted)'}; font-weight: 500;">
+        <td class="text-sm" style="color: ${netVal > 0 ? 'var(--color-warning)' : (netVal < 0 ? 'var(--color-danger)' : 'var(--text-muted)')}; font-weight: 500;">
           ${a.unclaimedText}
         </td>
-        <td style="text-align:right; font-weight: 700; font-size: 15px; color: ${netVal > 0 ? 'var(--color-success)' : 'var(--text-muted)'};">
-          ${netVal > 0 ? `+${netVal.toLocaleString('th-TH')} ฿` : '0 ฿'}
+        <td style="text-align:right; font-weight: 700; font-size: 15px; color: ${netVal > 0 ? 'var(--color-success)' : (netVal < 0 ? 'var(--color-danger)' : 'var(--text-muted)')};">
+          ${netVal > 0 ? `+${netVal.toLocaleString('th-TH')} ฿` : (netVal < 0 ? `${netVal.toLocaleString('th-TH')} ฿` : '0 ฿')}
         </td>
       </tr>
     `;

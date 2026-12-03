@@ -14,7 +14,7 @@
  * 3. ราคาหลังลด Trade ต่อหน่วย (แกลลอน/กระป๋อง) = ราคาหลังลด Trade ต่อลัง ÷ จำนวนบรรจุต่อลัง (Pack)
  * 4. ตัดขั้นโปรโมชั่นจากขั้นสูงสุดที่ทำได้ก่อน แล้วทอนลงตามเศษที่เหลือ (Greedy Tier Breakdown)
  * 5. หักของแถมที่ได้รับจริงในบิล (FOC = 'Y' หรือ ราคา 0 บาท) ออก
- * 6. มูลค่าสะสมสุทธิ = ราคาสินค้าตัวแถมหลังลด Trade × จำนวนที่ควรจะต้องแถมแต่ไม่ได้แถม
+ * 6. มูลค่าสะสมสุทธิ = มูลค่าสิทธิ์แถม − มูลค่าของแถมที่ให้จริง (ติดลบ = แถมเกิน หักจากยอดสะสมของร้าน)
  */
 
 const SALES_RAW_SHEET_ID = '1j969ymKjtLWQAgRf_kSEaQQLrpHvDfk1KBswquw4WDI';
@@ -752,6 +752,51 @@ const PROMO_DEFINITIONS = [
   }
 ];
 
+// =========================================================================
+// GO DEEP Project (ต.ค. – ธ.ค. 2569 สะสม 3 เดือน) — อ้างอิง Q4\Go Deep.pptx
+// ร้านใหม่ หรือร้านที่ไม่ได้ซื้อเกิน 3 เดือน (Regain) ได้โปร Go Deep แทนโปรปกติของสินค้ากลุ่มเดียวกัน
+// - PCO Welcome/Regain: MAG, GTX family, Vecton, CRB ครบ 1/3/5/10 ลัง -> ไส้กรอง + เสื้อโปโล
+//   (Castrol จัดส่งตรง ไม่ได้ออกเป็นของแถมในบิล จึงไม่เกิดเงินสะสม แสดงไว้เพื่อตรวจสอบเท่านั้น)
+// - BIKE Welcome set: PW1 family / Activ 4T & Auto ซื้อ 1 ลัง แถม 1 ขวด (ซื้อตัวไหนแถมตัวนั้น) สูงสุด 13 ชุด/ร้าน
+// - Specialty: เงื่อนไขเดียวกับโปรปกติ (ใช้โปร SPECIALTY_Q4 เดิม)
+// =========================================================================
+const GODEEP_EXCLUDED_PROMOS = new Set([
+  'MAG_PS_GTX_FS_Q4',
+  'GTX_PS_Q4',
+  'MCO_PW1_SUPERBIKE_MTH',
+  'MCO_PW1_ULTIMATE_MTH',
+  'MCO_BP_PW1_FAMILY_MTH',
+  'MCO_BP_ACTIV_MTH',
+  'MCO_WS_PW1_FAMILY_MTH',
+  'MCO_WS_ACTIV_MTH'
+]);
+
+const GODEEP_PCO_TIERS = [
+  { minCases: 10, filters: 30, polos: 5, value: 5250 },
+  { minCases: 5, filters: 15, polos: 2, value: 2400 },
+  { minCases: 3, filters: 9, polos: 1, value: 1350 },
+  { minCases: 1, filters: 3, polos: 0, value: 300 }
+];
+
+const GODEEP_BIKE_MAX_BOTTLES = 13;
+const GODEEP_BIKE_CLASSES = {
+  PW1_SUPERBIKE: { pricing: FREE_ITEM_PRICING.PW1_SUPERBIKE_1L, focType: 'PW1_SUPERBIKE' },
+  PW1_ULTIMATE: { pricing: FREE_ITEM_PRICING.PW1_ULTIMATE_1L, focType: 'BOTTLE_ONLY' },
+  PW1_REGULAR: { pricing: FREE_ITEM_PRICING.PW1_4T_10W30_08L, focType: 'BOTTLE_ONLY' },
+  ACTIV_REGULAR: { pricing: FREE_ITEM_PRICING.ACTIV_4T_20W40_08L, focType: 'BOTTLE_ONLY' }
+};
+
+function isGoDeepPcoProduct(row) {
+  const fmt = String(row.formatcode || '').trim().toUpperCase();
+  const name = String(row.Name1 || '').toUpperCase();
+  const code = String(row.Code || '').trim();
+  if (is1LiterPack(code, name) || name.includes('209L') || name.includes('209 L')) return false;
+  if (String(row.UnitCode || '').trim() !== 'ล') return false;
+  if (fmt.startsWith('MAG') && !fmt.includes('FS')) return true;
+  if (fmt.startsWith('GTX') || fmt.startsWith('VECTON') || fmt.startsWith('CRB')) return true;
+  return /MAGNATEC|\bMAG\b|GTX|VECTON|CRB/.test(name) && !/EDGE|FS\b|0W20|0W-20|5W30|5W-30|SUV/.test(name);
+}
+
 /**
  * ฟังก์ชันตัดขั้นโปรโมชั่นแบบทบขั้น (Greedy Tier Breakdown)
  * ตัดที่โปรสูงสุดที่ได้ก่อน แล้วค่อยๆ ทอนลงตามเศษที่เหลือ
@@ -869,6 +914,29 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     return validYear && m >= startMonth;
   });
 
+  // ประวัติการซื้อ (รวมเดือนก่อน startMonth) ใช้หาร้าน GO DEEP: ร้านใหม่ / ไม่ซื้อเกิน 3 เดือนก่อนซื้อครั้งแรกใน Q4
+  const historyMonths = new Map();
+  rawRows.forEach(r => {
+    const y = parseInt(r.year || r['ปี'] || 2026, 10);
+    if (!(y === targetYear || y === targetYear + 543)) return;
+    const custId = String(r['รหัสหลัก'] || r.customerId || '').trim();
+    const m = parseInt(r['เดือน'] || r.month || 0, 10);
+    if (!custId || !m) return;
+    if (!historyMonths.has(custId)) historyMonths.set(custId, new Set());
+    historyMonths.get(custId).add(m);
+  });
+  const goDeepOverrides = options.goDeepOverrides || {};
+  function resolveProgram(custId) {
+    const override = String(goDeepOverrides[custId] || '').trim().toUpperCase();
+    if (override === 'GODEEP' || override === 'REGULAR') return { program: override, programSource: 'MANUAL' };
+    const months = Array.from(historyMonths.get(custId) || []);
+    const q4 = months.filter(m => m >= startMonth).sort((a, b) => a - b);
+    if (q4.length === 0) return { program: 'REGULAR', programSource: 'AUTO' };
+    const first = q4[0];
+    const boughtWithin3 = months.some(m => m < first && m >= first - 3);
+    return { program: boughtWithin3 ? 'REGULAR' : 'GODEEP', programSource: 'AUTO', firstQ4Month: first };
+  }
+
   // รวบรวมข้อมูลร้านค้าและเซลส์
   const customersMap = new Map();
   const dsrsMap = new Map();
@@ -903,7 +971,8 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
         address: segmentRaw,
         segment: segmentRaw,
         channel: getCustomerChannel(segmentRaw),
-        segCode: getSegCode(segmentRaw)
+        segCode: getSegCode(segmentRaw),
+        ...resolveProgram(custId)
       });
     }
 
@@ -930,9 +999,15 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     // หาเดือนทั้งหมดที่ร้านนี้มีการซื้อ
     const monthsPresent = Array.from(new Set(rows.map(r => r._month))).sort((a, b) => a - b);
 
+    const isGoDeep = cust.program === 'GODEEP';
+
     PROMO_DEFINITIONS.forEach(promo => {
       // 1. ตรวจสอบสิทธิ์ประเภทร้านค้า (Channel)
       if (!promo.channels.includes('ALL') && !promo.channels.includes(channel)) {
+        return;
+      }
+      // ร้าน GO DEEP ใช้โปร Go Deep แทนโปรปกติของสินค้ากลุ่มเดียวกัน
+      if (isGoDeep && GODEEP_EXCLUDED_PROMOS.has(promo.id)) {
         return;
       }
 
@@ -991,11 +1066,13 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           }
         });
 
-        if (totalQualifyingCases <= 0) return;
+        // ไม่มีทั้งยอดซื้อเข้าเกณฑ์และของแถม -> ข้าม (ถ้ามีของแถมแต่ไม่ถึงขั้น = แถมเกิน ต้องบันทึกติดลบ)
+        if (totalQualifyingCases <= 0 && focRows.length === 0) return;
 
         // คำนวณสิทธิ์ของแถมแบบทบขั้น (ตัดจากโปรสูงสุดลงมา)
-        const tierResult = calculateGreedyTiers(totalQualifyingCases, promo.tiers, period.refMonth);
-        if (tierResult.entitledValue <= 0) return;
+        const tierResult = totalQualifyingCases > 0
+          ? calculateGreedyTiers(totalQualifyingCases, promo.tiers, period.refMonth)
+          : { qualifyingCases: 0, unmatchedRemainderCases: 0, entitledGallons: 0, entitledBottles: 0, entitledBoxes: 0, entitledValue: 0, breakdown: [] };
 
         // คำนวณของแถมที่ได้รับจริงในบิล (FOC)
         const actualFoc = getActualFocValueAndUnits(focRows, promo.focType);
@@ -1017,7 +1094,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           actualFocValue = Math.round((actualFoc.totalBoxes * boxPrice) + (actualFoc.totalBottles * botPrice));
           unclaimedBoxes = Math.max(0, tierResult.entitledBoxes - actualFoc.totalBoxes);
           unclaimedBottles = Math.max(0, tierResult.entitledBottles - actualFoc.totalBottles);
-          netAccumulatedValue = Math.max(0, Math.round(tierResult.entitledValue - actualFocValue));
+          netAccumulatedValue = Math.round(tierResult.entitledValue - actualFocValue); // ติดลบ = แถมเกิน
 
           if (tierResult.entitledBoxes > 0) entitledSummaryParts.push(`${tierResult.entitledBoxes} กล่อง`);
           if (tierResult.entitledBottles > 0) entitledSummaryParts.push(`${tierResult.entitledBottles} กป.`);
@@ -1040,7 +1117,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           );
           unclaimedGallons = Math.max(0, tierResult.entitledGallons - actualFoc.totalGallons);
           unclaimedBottles = Math.max(0, tierResult.entitledBottles - actualFoc.totalBottles);
-          netAccumulatedValue = Math.max(0, Math.round(tierResult.entitledValue - actualFocValue));
+          netAccumulatedValue = Math.round(tierResult.entitledValue - actualFocValue); // ติดลบ = แถมเกิน
 
           if (tierResult.entitledGallons > 0) {
             const casesEq = tierResult.entitledGallons >= 3 && tierResult.entitledGallons % 3 === 0
@@ -1064,22 +1141,36 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           const unitLabel = promo.tiers[0].pricing.unitName;
           actualFocValue = Math.round(actualFoc.totalBottles * unitPrice);
           unclaimedBottles = Math.max(0, tierResult.entitledBottles - actualFoc.totalBottles);
-          netAccumulatedValue = Math.max(0, Math.round(tierResult.entitledValue - actualFocValue));
+          netAccumulatedValue = Math.round(tierResult.entitledValue - actualFocValue); // ติดลบ = แถมเกิน
 
-          entitledSummaryParts.push(`${tierResult.entitledBottles} ${unitLabel}`);
+          if (tierResult.entitledBottles > 0) entitledSummaryParts.push(`${tierResult.entitledBottles} ${unitLabel}`);
           if (actualFoc.totalBottles > 0) actualSummaryParts.push(`${actualFoc.totalBottles} ${unitLabel}`);
           if (unclaimedBottles > 0) {
             unclaimedSummaryParts.push(`${unclaimedBottles} ${unitLabel} (×${unitPrice.toLocaleString()}฿)`);
           }
         }
 
-        const entitledText = entitledSummaryParts.join(' + ') || '-';
+        // ไม่มีสิทธิ์และไม่มีของแถมที่คิดมูลค่าได้ -> ไม่ต้องบันทึก
+        if (tierResult.entitledValue <= 0 && actualFocValue <= 0) return;
+
+        // แถมเกิน: แสดงจำนวนหน่วยที่เกินจากสิทธิ์
+        const overParts = [];
+        const overGal = actualFoc.totalGallons - tierResult.entitledGallons;
+        const overBot = actualFoc.totalBottles - tierResult.entitledBottles;
+        const overBox = actualFoc.totalBoxes - tierResult.entitledBoxes;
+        if (overGal > 0) overParts.push(`${overGal} แกลลอน`);
+        if (overBox > 0) overParts.push(`${overBox} กล่อง`);
+        if (overBot > 0) overParts.push(`${overBot} ${promo.tiers[0].pricing.unitName === 'กล่อง' ? 'กป.' : (promo.focType === 'PCO_GALLON_AND_BOTTLE' || promo.focType === 'EDGE' ? 'กป.' : promo.tiers[0].pricing.unitName)}`);
+
+        const entitledText = entitledSummaryParts.join(' + ') || 'ไม่ถึงขั้นโปร (0)';
         const actualText = actualSummaryParts.join(' + ') || 'ไม่ได้แถม (0)';
-        const unclaimedText = unclaimedSummaryParts.join(' + ') || 'ครบแล้ว (0)';
+        const unclaimedText = netAccumulatedValue < 0
+          ? `แถมเกิน ${overParts.join(' + ') || ''} (−${Math.abs(netAccumulatedValue).toLocaleString()}฿)`.replace('  ', ' ')
+          : (unclaimedSummaryParts.join(' + ') || 'ครบแล้ว (0)');
 
         const tierBreakdownText = tierResult.breakdown
           .map(b => `ครบ ${b.minCases} ลัง ×${b.times} (${b.rewardQty} ${b.unitName})`)
-          .join(' + ');
+          .join(' + ') || `ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง ไม่ถึงขั้นต่ำ`;
 
         const auditId = `AUTO_${custId}_${promo.id}_${period.key}`;
 
@@ -1108,8 +1199,8 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
 
         auditRecords.push(auditItem);
 
-        // หากมียอดค้างแถม (netAccumulatedValue > 0) ให้สร้างรายการสะสมยอด (Earn Transaction)
-        if (netAccumulatedValue > 0) {
+        // ค้างแถม (> 0) หรือแถมเกิน (< 0) -> สร้างรายการในสมุดบัญชีร้าน
+        if (netAccumulatedValue !== 0) {
           autoTransactions.push({
             id: auditId,
             customerId: custId,
@@ -1120,7 +1211,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             qty: Number(totalQualifyingCases.toFixed(2)),
             rate: 0,
             promoVal: netAccumulatedValue,
-            description: `[คำนวณอัตโนมัติ ${period.label}] ${promo.name} • ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (${tierBreakdownText}) • สิทธิ์แถม: ${entitledText} | แถมจริง: ${actualText} | ค้างแถมสะสม: ${unclaimedText}`,
+            description: `[คำนวณอัตโนมัติ ${period.label}] ${promo.name} • ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (${tierBreakdownText}) • สิทธิ์แถม: ${entitledText} | แถมจริง: ${actualText} | ${netAccumulatedValue < 0 ? '' : 'ค้างแถมสะสม: '}${unclaimedText}`,
             status: 'approved'
           });
         }
@@ -1128,7 +1219,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     });
 
     // ตรวจสอบโปรพิเศษ Bike Point & 2IWS: ชุดคละ PW1 + Activ ครบ 5 ลัง (ต้องมี PW1 >= 1 ลัง) แถม Activ 4T 0.8L 2 กป. (จำกัด 1 ชุด/ร้าน/เดือน)
-    if (['BIKEPOINT', '2IWS'].includes(channel)) {
+    if (!isGoDeep && ['BIKEPOINT', '2IWS'].includes(channel)) {
       monthsPresent.forEach(m => {
         const mRows = rows.filter(r => r._month === m && !r._isFoc);
         let pw1Cases = 0;
@@ -1171,8 +1262,10 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           const unclaimedBottles = Math.max(0, entitledBottles - actualUsed);
           const unitPrice = FREE_ITEM_PRICING.ACTIV_4T_20W40_08L.unitPostTrade; // 108.5
           const entitledValue = Math.round(entitledBottles * unitPrice);
-          const actualFocValue = Math.round(actualUsed * unitPrice);
-          const netAccumulatedValue = Math.max(0, Math.round(unclaimedBottles * unitPrice));
+          // ของแถม Activ ทั้งหมดถูกหักในรายการ Activ หลักแล้ว (ส่วนที่เกินสิทธิ์จะขึ้นแถมเกินที่นั่น)
+          // ชุดคละจึงลงสิทธิ์เต็ม 2 กป. ไม่หักซ้ำ ยอดรวมของร้านจึงถูกต้อง
+          const actualFocValue = 0;
+          const netAccumulatedValue = entitledValue;
 
           const auditId = `AUTO_${custId}_MCO_BP_MIXED_MTH_${periodKey}`;
           auditRecords.push({
@@ -1191,9 +1284,9 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             tierBreakdownText: `เศษคละ PW1 (${remPW1}) + Activ (${remActiv}) ≥ 5 ลัง (จำกัด 1 ชุด)`,
             entitledText: '2 กระป๋อง',
             entitledValue,
-            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง` : 'ไม่ได้แถม (0)',
+            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง (หักในรายการ Activ หลักแล้ว)` : 'ไม่ได้แถม (0)',
             actualFocValue,
-            unclaimedText: unclaimedBottles > 0 ? `${unclaimedBottles} กระป๋อง (×${unitPrice}฿)` : 'ครบแล้ว (0)',
+            unclaimedText: `สิทธิ์ 2 กระป๋อง (×${unitPrice}฿) — ของแถมที่ให้แล้วหักในรายการ Activ หลัก`,
             netAccumulatedValue,
             date: lastDay
           });
@@ -1209,12 +1302,16 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
               qty: Number((remPW1 + remActiv).toFixed(2)),
               rate: 0,
               promoVal: netAccumulatedValue,
-              description: `[คำนวณอัตโนมัติ ${periodLabel}] Bike Point & 2IWS: ชุดคละ PW1+Activ • เศษคละ ${remPW1 + remActiv} ลัง • สิทธิ์แถม: 2 กป. | แถมจริง: ${actualUsed} กป. | ค้างแถมสะสม: ${unclaimedBottles} กป. (×${unitPrice}฿)`,
+              description: `[คำนวณอัตโนมัติ ${periodLabel}] Bike Point & 2IWS: ชุดคละ PW1+Activ • เศษคละ ${remPW1 + remActiv} ลัง • สิทธิ์แถม: 2 กป. (×${unitPrice}฿) — ของแถมที่ให้แล้วหักในรายการ Activ หลัก`,
               status: 'approved'
             });
           }
         }
       });
+    }
+
+    if (isGoDeep) {
+      evaluateGoDeep(rows, cust, custId, auditRecords, autoTransactions);
     }
   });
 
@@ -1225,6 +1322,139 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     discoveredDSRs: Array.from(dsrsMap.values()),
     processedRowsCount: filteredRows.length
   };
+}
+
+/**
+ * โปร GO DEEP (สะสม Q4) ของร้านหนึ่ง
+ */
+function evaluateGoDeep(rows, cust, custId, auditRecords, autoTransactions) {
+  const q4Rows = rows.filter(r => r._month >= 10 && r._month <= 12);
+  const maxM = Math.max(10, ...q4Rows.map(r => r._month));
+  const lastDay = maxM === 10 ? '2026-10-31' : (maxM === 11 ? '2026-11-30' : '2026-12-31');
+  const base = {
+    customerId: custId,
+    customerName: cust.name,
+    dsrId: cust.dsrId,
+    segCode: cust.segCode,
+    channel: cust.channel,
+    periodKey: '2026-Q4',
+    periodLabel: 'สะสม Q4 (GO DEEP)',
+    date: lastDay
+  };
+
+  // ---- PCO Welcome / Regain (ของแถม Castrol จัดส่งตรง -> แสดงเพื่อตรวจสอบ ไม่เกิดเงินสะสม) ----
+  let pcoCases = 0;
+  let pcoAmt = 0;
+  q4Rows.filter(r => !r._isFoc && isGoDeepPcoProduct(r)).forEach(r => {
+    pcoCases += parseNum(r['จำนวน']);
+    pcoAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
+  });
+  if (pcoCases >= 1) {
+    const tier = GODEEP_PCO_TIERS.find(t => pcoCases >= t.minCases);
+    auditRecords.push({
+      ...base,
+      id: `AUTO_${custId}_GODEEP_PCO_Q4_2026-Q4`,
+      promoId: 'GODEEP_PCO_Q4',
+      promoName: 'GO DEEP: PCO Welcome/Regain (MAG, GTX, Vecton, CRB)',
+      qualifyingCases: Number(pcoCases.toFixed(2)),
+      purchaseAmount: Math.round(pcoAmt),
+      tierBreakdownText: `ครบ ${tier.minCases} ลัง (สูงสุดชุด 10 ลัง ไม่ทบ)`,
+      entitledText: `ไส้กรอง ${tier.filters} ลูก${tier.polos ? ` + เสื้อโปโล ${tier.polos} ตัว` : ''}`,
+      entitledValue: tier.value,
+      actualText: 'Castrol จัดส่งตรง (ไม่อยู่ในบิล)',
+      actualFocValue: tier.value,
+      unclaimedText: 'ไม่นับเป็นเงินสะสม',
+      netAccumulatedValue: 0
+    });
+  }
+
+  // ---- BIKE Welcome set: ซื้อ 1 ลัง แถม 1 ขวด ตัวเดียวกัน สูงสุด 13 ขวด/ร้าน ----
+  const caseByClass = {};
+  let bikeAmt = 0;
+  q4Rows.filter(r => !r._isFoc && GODEEP_BIKE_CLASSES[r._productClass]).forEach(r => {
+    const q = getQualifyingCases(r, r._productClass, 'MCO_GODEEP_BIKE');
+    if (q > 0) {
+      caseByClass[r._productClass] = (caseByClass[r._productClass] || 0) + q;
+      bikeAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
+    }
+  });
+  const focByClass = {};
+  q4Rows.filter(r => r._isFoc && GODEEP_BIKE_CLASSES[r._productClass]).forEach(r => {
+    (focByClass[r._productClass] = focByClass[r._productClass] || []).push(r);
+  });
+  const totalCases = Object.values(caseByClass).reduce((s, v) => s + v, 0);
+  const hasFoc = Object.keys(focByClass).length > 0;
+  if (totalCases < 1 && !hasFoc) return;
+
+  // สิทธิ์ = 1 ขวดต่อ 1 ลังของรุ่นที่ซื้อ, รวมไม่เกิน 13 ขวด (ตัดรุ่นราคาถูกออกก่อน)
+  let budget = Math.min(GODEEP_BIKE_MAX_BOTTLES, Math.floor(totalCases + 1e-9));
+  const classesByPrice = Object.keys(caseByClass)
+    .sort((a, b) => GODEEP_BIKE_CLASSES[b].pricing.unitPostTrade - GODEEP_BIKE_CLASSES[a].pricing.unitPostTrade);
+  const entitledByClass = {};
+  classesByPrice.forEach(cls => {
+    const n = Math.min(budget, Math.floor(caseByClass[cls] + 1e-9));
+    if (n > 0) entitledByClass[cls] = n;
+    budget -= n;
+  });
+  let entitledValue = 0;
+  const entParts = [];
+  Object.entries(entitledByClass).forEach(([cls, n]) => {
+    const p = GODEEP_BIKE_CLASSES[cls].pricing;
+    entitledValue += n * p.unitPostTrade;
+    entParts.push(`${p.name} ${n} ขวด`);
+  });
+
+  let actualFocValue = 0;
+  let actualBottles = 0;
+  const actParts = [];
+  Object.entries(focByClass).forEach(([cls, focRows]) => {
+    const conf = GODEEP_BIKE_CLASSES[cls];
+    const n = getActualFocValueAndUnits(focRows, conf.focType).totalBottles;
+    if (n <= 0) return;
+    actualBottles += n;
+    actualFocValue += n * conf.pricing.unitPostTrade;
+    actParts.push(`${conf.pricing.name} ${n} ขวด`);
+  });
+  entitledValue = Math.round(entitledValue);
+  actualFocValue = Math.round(actualFocValue);
+  const net = entitledValue - actualFocValue;
+  const entitledBottles = Object.values(entitledByClass).reduce((s, v) => s + v, 0);
+  if (entitledValue <= 0 && actualFocValue <= 0) return;
+
+  const auditId = `AUTO_${custId}_GODEEP_BIKE_Q4_2026-Q4`;
+  const unclaimedText = net > 0
+    ? `${Math.max(0, entitledBottles - actualBottles)} ขวด (${net.toLocaleString()}฿)`
+    : (net < 0 ? `แถมเกิน ${Math.max(0, actualBottles - entitledBottles)} ขวด (−${Math.abs(net).toLocaleString()}฿)` : 'ครบแล้ว (0)');
+  auditRecords.push({
+    ...base,
+    id: auditId,
+    promoId: 'GODEEP_BIKE_Q4',
+    promoName: 'GO DEEP: BIKE Welcome set (PW1 / Activ ซื้อ 1 ลัง แถม 1 ขวด)',
+    qualifyingCases: Number(totalCases.toFixed(2)),
+    purchaseAmount: Math.round(bikeAmt),
+    tierBreakdownText: `1 ลัง = 1 ขวด (สูงสุด ${GODEEP_BIKE_MAX_BOTTLES} ขวด/ร้าน)`,
+    entitledText: entParts.join(' + ') || 'ไม่ถึงขั้นโปร (0)',
+    entitledValue,
+    actualText: actParts.join(' + ') || 'ไม่ได้แถม (0)',
+    actualFocValue,
+    unclaimedText,
+    netAccumulatedValue: net
+  });
+  if (net !== 0) {
+    autoTransactions.push({
+      id: auditId,
+      customerId: custId,
+      dsrId: cust.dsrId,
+      date: lastDay,
+      type: 'earn',
+      amount: Math.round(bikeAmt),
+      qty: Number(totalCases.toFixed(2)),
+      rate: 0,
+      promoVal: net,
+      description: `[คำนวณอัตโนมัติ สะสม Q4] GO DEEP BIKE • ซื้อ ${Number(totalCases.toFixed(2))} ลัง • สิทธิ์แถม: ${entParts.join(' + ') || '-'} | แถมจริง: ${actParts.join(' + ') || '0'} | ${unclaimedText}`,
+      status: 'approved'
+    });
+  }
 }
 
 /**
