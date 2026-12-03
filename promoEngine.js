@@ -793,7 +793,7 @@ function isGoDeepPcoProduct(row) {
   if (is1LiterPack(code, name) || name.includes('209L') || name.includes('209 L')) return false;
   if (String(row.UnitCode || '').trim() !== 'ล') return false;
   if (fmt.startsWith('MAG') && !fmt.includes('FS')) return true;
-  if (fmt.startsWith('GTX') || fmt.startsWith('VECTON') || fmt.startsWith('CRB')) return true;
+  if (fmt.startsWith('GTX') || fmt.startsWith('VECTON') || fmt.startsWith('CRB') || fmt === 'CT') return true; // CT = CRB
   return /MAGNATEC|\bMAG\b|GTX|VECTON|CRB/.test(name) && !/EDGE|FS\b|0W20|0W-20|5W30|5W-30|SUV/.test(name);
 }
 
@@ -990,6 +990,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
 
   const auditRecords = [];
   const autoTransactions = [];
+  const salesSummary = [];
 
   // วนลูปคำนวณโปรโมชั่นทีละร้านค้า
   shopRowsMap.forEach((rows, custId) => {
@@ -1000,6 +1001,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     const monthsPresent = Array.from(new Set(rows.map(r => r._month))).sort((a, b) => a - b);
 
     const isGoDeep = cust.program === 'GODEEP';
+    buildSalesSummary(rows, custId, startMonth, targetYear).forEach(s => salesSummary.push(s));
 
     PROMO_DEFINITIONS.forEach(promo => {
       // 1. ตรวจสอบสิทธิ์ประเภทร้านค้า (Channel)
@@ -1318,10 +1320,82 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
   return {
     auditRecords,
     autoTransactions,
+    salesSummary,
     discoveredCustomers: Array.from(customersMap.values()),
     discoveredDSRs: Array.from(dsrsMap.values()),
     processedRowsCount: filteredRows.length
   };
+}
+
+// ชื่อกลุ่มสินค้าสำหรับสรุปการซื้อ/ของแถมรายเดือนในสมุดบัญชีร้าน
+const PRODUCT_GROUP_LABELS = {
+  EDGE: 'EDGE',
+  MAG_FS: 'Magnatec สังเคราะห์ 100% (MAG FS)',
+  MAG_PS: 'Magnatec กึ่งสังเคราะห์ (MAG PS)',
+  GTX_FS: 'GTX สังเคราะห์ 100%',
+  GTX_PS: 'GTX กึ่งสังเคราะห์',
+  SPECIALTY: 'Specialty (Transmax/เบรก/หล่อเย็น/จาระบี)',
+  ENGINE_SHAMPOO: 'Engine Shampoo',
+  PW1_SUPERBIKE: 'Power 1 Superbike',
+  PW1_ULTIMATE: 'Power 1 Ultimate',
+  PW1_REGULAR: 'Power 1 Family',
+  ACTIV_REGULAR: 'Activ 4T/Auto',
+  ACTIV_ESSENTIAL: 'Activ Essential'
+};
+const FORMAT_GROUP_LABELS = {
+  OTHER: 'อื่นๆ', OTHERS: 'อื่นๆ', FREE: 'ของแถม/ของพรีเมียม (FREE)', GTX: 'GTX (ทั่วไป)', CT: 'CRB',
+  GO2T: 'Go 2T', 'VISCO 3000': 'Visco 3000', 'MCO-ANCIL': 'MCO อื่นๆ', FILTERS: 'ไส้กรอง', TIRE: 'ยาง', SPARK: 'หัวเทียน'
+};
+// หน่วยใน sales_raw -> คำที่อ่านง่าย
+const UNIT_LABELS = { 'ล': 'ลัง', 'กป': 'กป.', 'กล': 'แกลลอน', 'ถ-18': 'ถัง 18L', 'ต': 'ตัว', 'ส': 'เส้น', 'ห-02': 'หน่วย' };
+const PRODUCT_GROUP_ORDER = ['EDGE', 'MAG_FS', 'MAG_PS', 'GTX_FS', 'GTX_PS', 'SPECIALTY', 'ENGINE_SHAMPOO', 'PW1_SUPERBIKE', 'PW1_ULTIMATE', 'PW1_REGULAR', 'ACTIV_REGULAR', 'ACTIV_ESSENTIAL'];
+
+function productGroupOf(row) {
+  if (row._productClass && row._productClass !== 'OTHER') {
+    return { key: row._productClass, label: PRODUCT_GROUP_LABELS[row._productClass] || row._productClass };
+  }
+  const fmt = String(row.formatcode || '').trim().toUpperCase() || 'OTHER';
+  return { key: 'FMT_' + fmt, label: FORMAT_GROUP_LABELS[fmt] || fmt };
+}
+
+/**
+ * สรุปการซื้อและของแถมรายเดือน แยกกลุ่มสินค้า (ต่อร้าน) — ใช้แสดงในสมุดบัญชี
+ * ซื้อ: นับลัง (หน่วย ล) + หน่วยอื่นแยกไว้, ยอดเงิน; ของแถม: จำนวนตามหน่วยในบิล (FOC = Y / ราคา 0)
+ */
+function buildSalesSummary(rows, custId, startMonth, year) {
+  const map = new Map();
+  rows.filter(r => r._month >= startMonth).forEach(r => {
+    const g = productGroupOf(r);
+    const periodKey = `${year}-${String(r._month).padStart(2, '0')}`;
+    const id = `${custId}_${periodKey}_${g.key}`;
+    if (!map.has(id)) {
+      const order = PRODUCT_GROUP_ORDER.indexOf(g.key);
+      map.set(id, { id, customerId: custId, periodKey, groupKey: g.key, groupLabel: g.label, sortOrder: order === -1 ? 99 : order, buyCases: 0, buyAmount: 0, buyOther: {}, foc: {} });
+    }
+    const s = map.get(id);
+    const qty = parseNum(r['จำนวน']);
+    const unit = String(r.UnitCode || '').trim() || 'หน่วย';
+    if (qty <= 0) return;
+    if (r._isFoc) {
+      s.foc[unit] = (s.foc[unit] || 0) + qty;
+    } else {
+      if (unit === 'ล') s.buyCases += qty; else s.buyOther[unit] = (s.buyOther[unit] || 0) + qty;
+      s.buyAmount += parseNum(r.SumOfAmount || r.TurnOver || 0);
+    }
+  });
+  const fmt = obj => Object.entries(obj).map(([u, q]) => `${Number(q.toFixed(2))} ${UNIT_LABELS[u] || u}`).join(' + ');
+  return Array.from(map.values()).map(s => ({
+    id: s.id,
+    customerId: s.customerId,
+    periodKey: s.periodKey,
+    groupKey: s.groupKey,
+    groupLabel: s.groupLabel,
+    sortOrder: s.sortOrder,
+    buyCases: Number(s.buyCases.toFixed(2)),
+    buyOther: fmt(s.buyOther),
+    buyAmount: Math.round(s.buyAmount),
+    focText: fmt(s.foc)
+  }));
 }
 
 /**

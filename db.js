@@ -17,6 +17,7 @@ const KEY_LEDGER = 'castrol_promo_ledger';
 const KEY_CLAIMS = 'castrol_promo_claims';
 const KEY_PERIODS = 'castrol_promo_periods';
 const KEY_PROMO_AUDIT = 'castrol_promo_audit';
+const KEY_SALES_SUMMARY = 'castrol_promo_sales_summary';
 const KEY_GAS_URL = 'castrol_promo_gas_url';
 const KEY_LAST_SYNC = 'castrol_promo_last_sync';
 const DB_VERSION = 'v4-ledger';
@@ -131,14 +132,14 @@ function currentUserLabel() {
 // ล้างแคชเวอร์ชันเก่า (Transactions แบบเดิม + mock data)
 export function initDB() {
   if (localStorage.getItem('castrol_db_version') !== DB_VERSION) {
-    ['castrol_promo_transactions', KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT]
+    ['castrol_promo_transactions', KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY]
       .forEach(k => localStorage.removeItem(k));
     localStorage.setItem('castrol_db_version', DB_VERSION);
   }
 }
 
 export function clearLocalCache() {
-  [KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_LAST_SYNC]
+  [KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY, KEY_LAST_SYNC]
     .forEach(k => localStorage.removeItem(k));
 }
 
@@ -180,6 +181,7 @@ export async function syncFromCloud() {
     saveClaims(data.claims || []);
     savePeriods(data.periods || []);
     savePromoAudit(data.promoAudit || []);
+    saveSalesSummary(data.salesSummary || []);
 
     localStorage.setItem(KEY_LAST_SYNC, nowIso());
     notifySyncStatus('synced', 'เชื่อมต่อ Google Sheets ออนไลน์');
@@ -231,6 +233,10 @@ export function getLedger() { return readJson(KEY_LEDGER, []); }
 export function getClaims() { return readJson(KEY_CLAIMS, []); }
 export function getPeriods() { return readJson(KEY_PERIODS, []); }
 export function getPromoAudit() { return readJson(KEY_PROMO_AUDIT, []); }
+export function getSalesSummary(customerId) {
+  const all = readJson(KEY_SALES_SUMMARY, []);
+  return customerId == null ? all : all.filter(s => String(s.customerId) === String(customerId));
+}
 
 export function saveDSRs(dsrs) { writeJson(KEY_DSRS, dsrs); }
 export function saveCustomers(customers) { writeJson(KEY_CUSTOMERS, customers); }
@@ -246,6 +252,7 @@ export function saveClaims(rows) {
 }
 export function savePeriods(rows) { writeJson(KEY_PERIODS, rows || []); }
 export function savePromoAudit(rows) { writeJson(KEY_PROMO_AUDIT, rows || []); }
+export function saveSalesSummary(rows) { writeJson(KEY_SALES_SUMMARY, rows || []); }
 
 /**
  * มุมมองแบบเก่า (type: earn / claim) สำหรับหน้าจอเดิม
@@ -397,13 +404,17 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
     const newAudit = evalResult.auditRecords.filter(a => !closedSet.has(ledgerPeriodOf(a.periodKey)));
     savePromoAudit(keptAudit.concat(newAudit));
 
+    // 4.1 สรุปการซื้อ/ของแถมรายเดือนแยกกลุ่มสินค้า (ข้อมูลจริงจาก sales_raw แทนที่ทั้งชุด)
+    saveSalesSummary(evalResult.salesSummary || []);
+
     // 5. บันทึกขึ้น Google Sheets (ฝั่งเซิร์ฟเวอร์ตรวจงวดที่ปิดซ้ำอีกชั้น)
     const cloudRes = await postToCloud({
       action: 'syncAutoPromos',
       discoveredDSRs: evalResult.discoveredDSRs,
       discoveredCustomers: evalResult.discoveredCustomers,
       autoLedgerEntries,
-      auditRecords: newAudit
+      auditRecords: newAudit,
+      salesSummary: evalResult.salesSummary || []
     });
     if (cloudRes && cloudRes.ok === false) {
       throw new Error(cloudRes.error || 'บันทึกผลคำนวณลง Google Sheets ไม่สำเร็จ');

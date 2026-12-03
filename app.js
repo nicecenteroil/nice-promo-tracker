@@ -93,6 +93,59 @@ function updateCloudStatusUI(state, message) {
   }
 }
 
+// ตารางสรุปการซื้อ & ของแถมรายเดือน แยกกลุ่มสินค้า (ในหน้าสมุดบัญชีร้าน)
+// แถว = กลุ่มสินค้า, คอลัมน์ = เดือน, ในช่อง = ซื้อกี่ลัง / แถมไปแล้วเท่าไหร่ / ยอดเงิน
+function renderSalesSummary(customerId) {
+  const box = document.getElementById('sales-summary-container');
+  if (!box) return;
+  const rows = db.getSalesSummary(customerId);
+  if (rows.length === 0) {
+    box.innerHTML = '<p class="text-muted text-sm" style="padding: 12px;">ยังไม่มีข้อมูลการซื้อตั้งแต่ ต.ค. 69 (กดคำนวณโปรจาก sales_raw เพื่ออัปเดต)</p>';
+    return;
+  }
+  const thMonth = { '01': 'ม.ค.', '02': 'ก.พ.', '03': 'มี.ค.', '04': 'เม.ย.', '05': 'พ.ค.', '06': 'มิ.ย.', '07': 'ก.ค.', '08': 'ส.ค.', '09': 'ก.ย.', '10': 'ต.ค.', '11': 'พ.ย.', '12': 'ธ.ค.' };
+  const monthLabel = k => `${thMonth[k.slice(5, 7)] || k} ${String(Number(k.slice(0, 4)) + 543).slice(2)}`;
+  const months = [...new Set(rows.map(r => r.periodKey))].sort();
+  const groups = new Map();
+  rows.forEach(r => {
+    if (!groups.has(r.groupKey)) groups.set(r.groupKey, { label: r.groupLabel, order: Number(r.sortOrder ?? 99), cells: {} });
+    groups.get(r.groupKey).cells[r.periodKey] = r;
+  });
+  const sortedGroups = [...groups.values()].sort((a, b) => a.order - b.order || String(a.label).localeCompare(String(b.label)));
+  const fmtN = n => Number(n || 0).toLocaleString('th-TH');
+  const cellHtml = c => {
+    if (!c) return '<span class="text-muted">-</span>';
+    const buyParts = [];
+    if (c.buyCases) buyParts.push(`${fmtN(c.buyCases)} ลัง`);
+    if (c.buyOther) buyParts.push(c.buyOther);
+    const buy = buyParts.length ? `<div style="font-weight:600;">ซื้อ ${buyParts.join(' + ')}</div>` : '';
+    const amt = c.buyAmount ? `<div class="text-muted text-xs">${fmtN(c.buyAmount)} ฿</div>` : '';
+    const foc = c.focText ? `<div class="text-success text-xs" style="font-weight:600;">🎁 แถม ${c.focText}</div>` : '';
+    return buy + amt + foc || '<span class="text-muted">-</span>';
+  };
+  const monthTotals = months.map(m => rows.filter(r => r.periodKey === m).reduce((s, r) => s + Number(r.buyAmount || 0), 0));
+  box.innerHTML = `
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>กลุ่มสินค้า</th>
+          ${months.map(m => `<th style="text-align:center;">${monthLabel(m)}</th>`).join('')}
+        </tr>
+      </thead>
+      <tbody>
+        ${sortedGroups.map(g => `
+          <tr>
+            <td style="font-weight:500;">${g.label}</td>
+            ${months.map(m => `<td style="text-align:center; vertical-align:top;">${cellHtml(g.cells[m])}</td>`).join('')}
+          </tr>`).join('')}
+        <tr>
+          <td style="font-weight:700;">ยอดซื้อรวม</td>
+          ${monthTotals.map(t => `<td style="text-align:center; font-weight:700;">${fmtN(t)} ฿</td>`).join('')}
+        </tr>
+      </tbody>
+    </table>`;
+}
+
 // ป้ายร้าน GO DEEP (ร้านใหม่ / ไม่ซื้อเกิน 3 เดือน) — AUTO = ระบบตรวจจากประวัติซื้อ, กำหนดเอง = คอลัมน์ goDeepOverride ในชีต Customers
 function goDeepBadge(c) {
   if (c.program !== 'GODEEP') return '';
@@ -787,6 +840,8 @@ window.openLedger = function(customerId) {
   const txns = db.getTransactions()
     .filter(t => t.customerId === customerId)
     .sort((a, b) => new Date(b.date) - new Date(a.date));
+
+  renderSalesSummary(customerId);
 
   const ledgerTbody = document.getElementById('ledger-history-tbody');
   ledgerTbody.innerHTML = '';
