@@ -53,6 +53,10 @@
           <i data-lucide="contact-2"></i>
           <span>ยอดตามราย DSR</span>
         </button>
+        <button class="nav-item" data-tab="promo-calc" id="nav-promo-calc">
+          <i data-lucide="calculator"></i>
+          <span>คำนวณโปรฯ (sales_raw)</span>
+        </button>
         <!-- Removed separate Earn/Claim sidebar tabs as they are now row action modals -->
         <button class="nav-item" data-tab="approval" id="nav-approval">
           <i data-lucide="check-square"></i>
@@ -90,9 +94,14 @@
           <h1 id="page-title">แผงควบคุม (Dashboard)</h1>
           <p id="page-subtitle" class="text-muted">ภาพรวมงบสะสมและการแลกเปลี่ยนของแถมคาสตรอล</p>
         </div>
-        <div class="quick-status">
-          <span class="status-indicator online"></span>
-          <span>ระบบออนไลน์ (Local Storage)</span>
+        <div class="quick-status-group" style="display:flex; align-items:center; gap:10px;">
+          <div class="quick-status" id="cloud-status-pill" title="สถานะการเชื่อมต่อฐานข้อมูล">
+            <span class="status-indicator online" id="cloud-status-dot"></span>
+            <span id="cloud-status-text">โหมดออฟไลน์ (Local Cache)</span>
+          </div>
+          <button class="btn btn-sm btn-secondary" id="btn-header-sync" title="ดึงข้อมูลล่าสุดจาก Google Sheets">
+            <i data-lucide="refresh-cw" style="width:14px;height:14px;"></i> ซิงค์ข้อมูล
+          </button>
         </div>
       </header>
 
@@ -545,35 +554,215 @@
           </div>
         </section>
 
+        <!-- PROMO CALCULATION & SALES_RAW AUDIT TAB -->
+        <section id="promo-calc-tab" class="tab-content">
+          <div class="panel" style="margin-bottom: 20px; border: 1px solid rgba(18, 124, 54, 0.4);">
+            <div class="panel-header flex-between" style="flex-wrap: wrap; gap: 12px;">
+              <div>
+                <h2><i data-lucide="calculator"></i> คำนวณยอดเงินสะสมอัตโนมัติจากยอดขายจริง (sales_raw เริ่มเดือน 10)</h2>
+                <p class="text-muted text-sm" style="margin-top: 4px;">
+                  เทียบยอดซื้อจริงในชีต <code>sales_raw</code> กับเงื่อนไขโปรโมชั่นประจำเดือน (ตัดขนาด 1 ลิตร 12x1L และรุ่นแถมเสื้อออก) • คิดมูลค่าค้างแถมจาก <strong>ราคาสินค้าหลังลด Trade × จำนวนที่ควรแถมแต่ไม่ได้แถม</strong>
+                </p>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <a href="https://docs.google.com/spreadsheets/d/1j969ymKjtLWQAgRf_kSEaQQLrpHvDfk1KBswquw4WDI/edit#gid=0" target="_blank" rel="noopener" class="btn btn-secondary btn-icon-label">
+                  <i data-lucide="external-link"></i> เปิดชีต sales_raw
+                </a>
+                <input type="file" id="sales-raw-csv-input" accept=".csv" style="display:none;">
+                <button class="btn btn-secondary btn-icon-label" id="btn-upload-sales-raw-csv" title="อัปโหลดไฟล์ sales_raw.csv จากคอมพิวเตอร์">
+                  <i data-lucide="upload"></i> อัปโหลด sales_raw.csv
+                </button>
+                <button class="btn btn-primary btn-icon-label" id="btn-sync-sales-raw">
+                  <i data-lucide="refresh-cw"></i> ดึงข้อมูล sales_raw & คำนวณยอดสะสม
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-body">
+              <!-- Summary Metrics for Promo Calculation -->
+              <div class="stat-grid" style="margin-bottom: 16px;">
+                <div class="stat-card">
+                  <div class="stat-icon"><i data-lucide="store"></i></div>
+                  <div class="stat-info">
+                    <h3>รายการที่เข้าเกณฑ์โปรฯ</h3>
+                    <div class="stat-value" id="audit-stat-count">0 <span class="currency">รายการ</span></div>
+                    <p class="stat-desc">ตั้งแต่เดือน 10 (ต.ค. 2569) เป็นต้นไป</p>
+                  </div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-icon"><i data-lucide="award"></i></div>
+                  <div class="stat-info">
+                    <h3>มูลค่าสิทธิ์ของแถมตามโปร</h3>
+                    <div class="stat-value" id="audit-stat-entitled">0 <span class="currency">฿</span></div>
+                    <p class="stat-desc">คำนวณแบบทบขั้นสูงสุดลงมา</p>
+                  </div>
+                </div>
+                <div class="stat-card claim">
+                  <div class="stat-icon"><i data-lucide="package-check"></i></div>
+                  <div class="stat-info">
+                    <h3>หักของแถมที่ได้รับจริง (FOC)</h3>
+                    <div class="stat-value" id="audit-stat-foc">0 <span class="currency">฿</span></div>
+                    <p class="stat-desc">แถมในบิลแล้ว (FOC = Y / ราคา 0฿)</p>
+                  </div>
+                </div>
+                <div class="stat-card earn">
+                  <div class="stat-icon"><i data-lucide="coins"></i></div>
+                  <div class="stat-info">
+                    <h3>ยอดค้างแถมแปลงเป็นเงินสะสม</h3>
+                    <div class="stat-value" id="audit-stat-net">0 <span class="currency">฿</span></div>
+                    <p class="stat-desc">โอนเข้าสมุดบัญชีร้านค้าอัตโนมัติ</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Collapsible Promo & Pricing Reference -->
+              <details style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;">
+                <summary style="cursor: pointer; font-weight: 600; color: var(--castrol-green);">
+                  📌 ดูตารางราคาอ้างอิงหลังลด Trade (ตัวขายดี PU) และเงื่อนไขการตัดโปรโมชั่น (คลิกเพื่อเปิด/ปิด)
+                </summary>
+                <div style="margin-top: 12px; font-size: 13px; line-height: 1.6;">
+                  <p><strong>สูตรราคาหลังลด Trade:</strong> <code>ส่วนลดต่อลัง = ราคาก่อน VAT × %Trade</code> แล้วนำ <code>ROUND(ราคารวม VAT - ส่วนลดต่อลัง, 0)</code> คูณจำนวนที่ค้างแถม</p>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 8px;">
+                    <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 6px;">
+                      <strong>🚗 กลุ่มรถยนต์ (PCO) — ไม่นับขนาด 1 ลิตร (12x1L) & รุ่นแถมเสื้อ:</strong>
+                      <ul style="margin: 6px 0 0 18px; padding: 0;">
+                        <li><strong>EDGE (ต.ค. เดือนเดียว):</strong> 5 กล่อง แถม EDGE PU 1L 1 กป. (<strong>379฿</strong>) | 20 กล่อง แถม EDGE PU 6+1L 1 กล่อง (<strong>2,106฿</strong>)</li>
+                        <li><strong>MAG FS (ต.ค. เดือนเดียว):</strong> 2 ลัง แถม 1 กป. (<strong>276฿</strong>) | 7 ลัง แถม 1 แกลลอน (<strong>1,465฿</strong>) | 18 ลัง แถม 1 ลัง (<strong>4,394฿</strong>) <em>(0W20 1x3.5L / SUV 1x4F1L 3 กล่อง = 1 ลัง)</em></li>
+                        <li><strong>MAG PS & GTX FS (สะสม Q4 ต.ค.-ธ.ค.):</strong> 5 ลัง แถม MAG PU 1L 2 กป. (<strong>513฿</strong>) | 10 ลัง แถม MAG PU 1 แกลลอน (<strong>1,244฿</strong>) | 25 ลัง แถม 1 ลัง (<strong>3,732฿</strong>) | 60 ลัง แถม 3 ลัง (<strong>11,196฿</strong>)</li>
+                        <li><strong>GTX PS (สะสม Q4 ต.ค.-ธ.ค.):</strong> 5 ลัง แถม GTX PU 1L 2 กป. (<strong>290฿</strong>) | 12 ลัง แถม 1 แกลลอน (<strong>877฿</strong>) | 28 ลัง แถม 1 ลัง (<strong>2,630฿</strong>)</li>
+                        <li><strong>Specialty (สะสม Q4 ต.ค.-ธ.ค.):</strong> 3 ลัง=1 กป., 5 ลัง=2 กป., 10 ลัง=5 กป., 20 ลัง=12 กป. (Transmax ATF 1L กป.ละ <strong>206฿</strong>)</li>
+                        <li><strong>Engine Shampoo (รายเดือน):</strong> 1 ลัง=1 ขวด (<strong>300฿</strong>) | 3 ลัง=4 ขวด (<strong>1,200฿</strong>)</li>
+                      </ul>
+                    </div>
+                    <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 6px;">
+                      <strong>🏍️ กลุ่มมอเตอร์ไซค์ (MCO) — คิดแยกแต่ละเดือน (รุ่น 6x0.92L 2 ลัง = 1 ลัง):</strong>
+                      <ul style="margin: 6px 0 0 18px; padding: 0;">
+                        <li><strong>PW1 Superbike 10W-50:</strong> 1 ลัง แถม 1 กป. (กป.ละ <strong>650฿</strong>)</li>
+                        <li><strong>PW1 Ultimate:</strong> 1 ลัง แถม 2 กป. (<strong>592฿</strong>) | 5 ลัง แถม 1 ลัง (<strong>3,552฿</strong>)</li>
+                        <li><strong>Activ Essential:</strong> 1 ลัง แถม 1 กป. (<strong>99฿</strong>) | 4 ลัง แถม 6 กป. (<strong>594฿</strong>)</li>
+                        <li><strong>Bikepoint & 2IWS (PW1 Family):</strong> 3 ลัง=1 กป., 8 ลัง=4 กป., 25 ลัง=18 กป., (ต.ค. 100 ลัง=84 กป.) แถม PW1 4T 0.8L (หลังลด 1.5% = <strong>1,656฿/ลัง</strong> หรือ <strong>138฿/กป.</strong>)</li>
+                        <li><strong>Bikepoint & 2IWS (Activ 4T/AT):</strong> 3 ลัง=1 กป., 8 ลัง=4 กป., 25 ลัง=16 กป., (ต.ค. 100 ลัง=72 กป.) แถม Activ 4T 0.8L (หลังลด 1.5% = <strong>1,302฿/ลัง</strong> หรือ <strong>108.5฿/กป.</strong>)</li>
+                        <li><strong>MCO Wholesale & Spare:</strong> PW1 (12 ลัง=3 กป., 25 ลัง=1 ลัง, 50 ลัง=3 ลัง) | Activ (25 ลัง=3 กป., 50 ลัง=1 ลัง, 100 ลัง=4 ลัง)</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Filter Bar for Audit Table -->
+              <div class="actions-bar filter-bar-custom" style="margin-bottom: 12px;">
+                <div class="search-box">
+                  <i data-lucide="search"></i>
+                  <input type="text" id="audit-search-input" placeholder="ค้นหารหัสร้าน, ชื่อร้าน หรือ โปรโมชั่น...">
+                </div>
+                <div class="filter-group">
+                  <label for="audit-filter-period">งวด:</label>
+                  <select id="audit-filter-period">
+                    <option value="">ทั้งหมด</option>
+                    <option value="2026-10">ต.ค. 69 (รายเดือน/ตัดจบ)</option>
+                    <option value="2026-11">พ.ย. 69 (รายเดือน)</option>
+                    <option value="2026-12">ธ.ค. 69 (รายเดือน)</option>
+                    <option value="2026-Q4">สะสม Q4 (ต.ค.-ธ.ค. 69)</option>
+                  </select>
+                </div>
+                <div class="filter-group">
+                  <label for="audit-filter-promo">โปรโมชั่น:</label>
+                  <select id="audit-filter-promo">
+                    <option value="">ทั้งหมด</option>
+                    <option value="EDGE_OCT">EDGE (ต.ค.)</option>
+                    <option value="MAG_FS_OCT">MAG FS (ต.ค.)</option>
+                    <option value="MAG_PS_GTX_FS_Q4">MAG PS & GTX FS (Q4)</option>
+                    <option value="GTX_PS_Q4">GTX PS (Q4)</option>
+                    <option value="SPECIALTY_Q4">Specialty (Q4)</option>
+                    <option value="ENGINE_SHAMPOO_MTH">Engine Shampoo</option>
+                    <option value="MCO">กลุ่มมอเตอร์ไซค์ (MCO ทั้งหมด)</option>
+                  </select>
+                </div>
+                <div class="checkbox-filter-group">
+                  <input type="checkbox" id="audit-only-unclaimed-checkbox" class="custom-checkbox-input" checked>
+                  <label for="audit-only-unclaimed-checkbox" class="custom-checkbox-label">
+                    <span class="custom-checkbox-box"></span>
+                    แสดงเฉพาะที่มียอดค้างแถมสะสม (&gt; 0 ฿)
+                  </label>
+                </div>
+              </div>
+
+              <!-- Audit Table -->
+              <div class="table-container">
+                <table class="data-table" id="promo-audit-table">
+                  <thead>
+                    <tr>
+                      <th>งวด</th>
+                      <th>รหัสร้าน / ชื่อร้านค้า</th>
+                      <th>ประเภทร้าน</th>
+                      <th>รายการโปรโมชั่น</th>
+                      <th style="text-align:right;">ยอดซื้อนับโปร (ลัง)</th>
+                      <th>การตัดขั้นโปร (ทบขั้นสูงสุดลงมา)</th>
+                      <th>สิทธิ์ที่ควรแถม</th>
+                      <th>แถมจริงในบิล (FOC)</th>
+                      <th>ค้างแถม × ราคาหลังลด Trade</th>
+                      <th style="text-align:right;">ยอดเงินสะสมสุทธิ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="promo-audit-tbody">
+                    <tr>
+                      <td colspan="10" class="text-center text-muted" style="padding: 28px;">
+                        กดปุ่ม <strong>"ดึงข้อมูล sales_raw & คำนวณยอดสะสม"</strong> ด้านบนเพื่อเริ่มคำนวณโปรโมชั่นตั้งแต่เดือน 10
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- SETTINGS TAB -->
         <section id="settings-tab" class="tab-content">
           <div class="settings-grid">
             
             <div class="panel">
               <div class="panel-header">
-                <h2><i data-lucide="database"></i> จัดการฐานข้อมูลและแบ็กอัป (Local Database)</h2>
+                <h2><i data-lucide="cloud"></i> เชื่อมต่อฐานข้อมูล Google Sheets (Cloud Database)</h2>
               </div>
               <div class="panel-body block-flow">
-                <p class="text-muted">ข้อมูลถูกดึงมาจากไฟล์บัญชีจริงเดือนพฤษภาคม 2569 ครอบคลุม 5 DSR และร้านค้า 213 แห่งเรียบร้อยแล้ว</p>
-                
+                <p class="text-muted">เชื่อมต่อกับไฟล์ Google Sheets ของคุณเพื่อใช้งานร่วมกันแบบออนไลน์ระหว่าง Admin และเซลล์ DSR ทุกคน</p>
+
                 <div class="database-actions">
-                  <div class="db-action-item">
-                    <h4>สำรองข้อมูล (Export JSON)</h4>
-                    <p class="text-muted text-sm">ดาวน์โหลดข้อมูลร้านค้า ประวัติงบ และการเคลมทั้งหมดเก็บไว้ในคอมพิวเตอร์</p>
-                    <button class="btn btn-secondary btn-icon-label" id="btn-export-db">
-                      <i data-lucide="download"></i> ส่งออกข้อมูลทั้งหมด (.json)
-                    </button>
+                  <div class="db-action-item" style="border-color: var(--castrol-green);">
+                    <div class="flex-between" style="flex-wrap: wrap; gap: 8px;">
+                      <h4>1. ไฟล์ Google Sheets เป้าหมาย</h4>
+                      <a href="https://docs.google.com/spreadsheets/d/1RJUff_c7NA8tt64nybrloH83KgYypmtzBr4PhIRSUmE/edit" target="_blank" rel="noopener" class="btn btn-sm btn-secondary">
+                        <i data-lucide="external-link" style="width:12px;height:12px;"></i> เปิดไฟล์ Google Sheets
+                      </a>
+                    </div>
+                    <p class="text-muted text-sm">Spreadsheet ID: <code>1RJUff_c7NA8tt64nybrloH83KgYypmtzBr4PhIRSUmE</code></p>
                   </div>
 
                   <div class="db-action-item">
-                    <h4>นำเข้าข้อมูลที่สำรองไว้ (Import JSON)</h4>
-                    <p class="text-muted text-sm">อัปโหลดไฟล์ JSON ที่สำรองไว้เพื่อกู้คืนประวัติการใช้งานทั้งหมด</p>
-                    <div class="file-import-wrapper">
-                      <input type="file" id="import-db-input" accept=".json" style="display:none;">
-                      <button class="btn btn-secondary btn-icon-label" id="btn-trigger-import">
-                        <i data-lucide="upload-cloud"></i> เลือกไฟล์ข้อมูลนำเข้า
+                    <h4>2. ตั้งค่า Google Apps Script Web App URL</h4>
+                    <p class="text-muted text-sm">นำลิงก์ Web App URL (ที่ลงท้ายด้วย <code>/exec</code>) จากการ Deploy โค้ดใน <code>google-apps-script.gs</code> มาวางที่นี่</p>
+                    <div class="form-group" style="margin-top: 6px;">
+                      <input type="url" id="gas-webapp-url-input" placeholder="https://script.google.com/macros/s/xxxxxx/exec" style="width: 100%;">
+                    </div>
+                    <div class="action-btn-group" style="margin-top: 8px; flex-wrap: wrap;">
+                      <button class="btn btn-primary btn-icon-label" id="btn-save-gas-url">
+                        <i data-lucide="link"></i> บันทึก URL & ซิงค์ข้อมูล
                       </button>
-                      <span id="import-file-name" class="text-muted text-sm">ไม่ได้เลือกไฟล์</span>
+                      <button class="btn btn-secondary btn-icon-label" id="btn-pull-cloud">
+                        <i data-lucide="cloud-download"></i> ดึงข้อมูลจาก Sheets
+                      </button>
+                    </div>
+                    <p class="text-muted text-xs" id="last-sync-info" style="margin-top: 6px;">ยังไม่ได้ซิงค์ข้อมูล</p>
+                  </div>
+
+                  <div class="db-action-item">
+                    <h4>สำรองข้อมูล (Export JSON)</h4>
+                    <p class="text-muted text-sm">ดาวน์โหลด Ledger / ใบเบิก / งวด ทั้งหมดเป็นไฟล์ .json เก็บไว้ (ข้อมูลหลักอยู่ที่ Google Sheets)</p>
+                    <div class="file-import-wrapper" style="flex-wrap: wrap; margin-top: 4px;">
+                      <button class="btn btn-secondary btn-icon-label" id="btn-export-db">
+                        <i data-lucide="download"></i> ส่งออก (.json)
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -582,11 +771,11 @@
                   <h3><i data-lucide="alert-triangle"></i> พื้นที่อันตราย (Danger Zone)</h3>
                   <div class="danger-row">
                     <div>
-                      <h4>ล้างข้อมูลและคืนค่าโรงงาน</h4>
-                      <p class="text-muted text-sm">ล้างธุรกรรมปัจจุบันทั้งหมดและโหลดเฉพาะยอดสะสมตั้งต้นเดือน พ.ค. 2569 ใหม่</p>
+                      <h4>ล้างแคชในเครื่องนี้</h4>
+                      <p class="text-muted text-sm">ลบข้อมูลที่เก็บไว้ในเบราว์เซอร์เครื่องนี้ แล้วดึงใหม่จาก Google Sheets (ข้อมูลบนชีตไม่ถูกลบ)</p>
                     </div>
                     <button class="btn btn-danger btn-icon-label" id="btn-reset-db">
-                      <i data-lucide="rotate-ccw"></i> รีเซ็ตฐานข้อมูล พ.ค. 2569
+                      <i data-lucide="rotate-ccw"></i> ล้างแคช & ดึงใหม่
                     </button>
                   </div>
                 </div>
@@ -595,14 +784,49 @@
 
             <div class="panel">
               <div class="panel-header">
-                <h2><i data-lucide="info"></i> กฎการตรวจสอบ (Audit Rules)</h2>
+                <h2><i data-lucide="lock"></i> ตั้งต้นยอดยกมา & ปิดงวด</h2>
+              </div>
+              <div class="panel-body block-flow">
+                <div class="database-actions">
+                  <div class="db-action-item">
+                    <h4>1. นำเข้ายอดยกมา ณ 30 ก.ย. 2569</h4>
+                    <p class="text-muted text-sm">ไฟล์ CSV: <code>customerId,amount,note</code> (รหัสหลักร้าน, ยอดบาท ติดลบได้, หมายเหตุ) ร้านละ 1 แถว ร้านที่นำเข้าแล้วจะถูกข้าม ถ้าต้องแก้ให้ลงรายการปรับยอด</p>
+                    <input type="file" id="opening-csv-input" accept=".csv" style="display:none;">
+                    <div class="action-btn-group" style="margin-top: 8px; flex-wrap: wrap;">
+                      <button class="btn btn-secondary btn-icon-label" id="btn-download-opening-template">
+                        <i data-lucide="file-down"></i> ดาวน์โหลดเทมเพลต
+                      </button>
+                      <button class="btn btn-primary btn-icon-label" id="btn-trigger-opening-import">
+                        <i data-lucide="upload"></i> นำเข้ายอดยกมา (.csv)
+                      </button>
+                    </div>
+                    <p class="text-muted text-xs" id="opening-import-result" style="margin-top: 6px;"></p>
+                  </div>
+
+                  <div class="db-action-item">
+                    <h4>2. งวดบัญชี</h4>
+                    <p class="text-muted text-sm">ปิดงวดหลังแอดมินตรวจปิดโปรเดือนนั้นเสร็จ ยอดค้างแถมของงวดที่ปิดจะถูกล็อก โปรรายไตรมาสลงบัญชีตอนปิดเดือนสุดท้ายของไตรมาส (ก่อนหน้านั้นแสดงเป็นยอดคาดการณ์ ยังเบิกไม่ได้)</p>
+                    <div id="periods-list" style="margin-top: 8px;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2><i data-lucide="book-open"></i> วิธีติดตั้ง Google Apps Script (ครั้งเดียวจบ)</h2>
               </div>
               <div class="panel-body text-flow">
-                <h3>ตรรกะระบบคุมโปรโมชั่นของแถม</h3>
+                <h3>ขั้นตอนการผูก Google Sheets เป็น Database</h3>
                 <ul>
-                  <li><strong>นำเข้าประวัติยอดขายเดือน พ.ค. 2569:</strong> วิเคราะห์จับคู่สินค้ากับราคา Pricelist อัตโนมัติ บิลใดขายเต็มราคาโดยไม่หักลด Trade จะแปลงค่าเป็นงบโปรโมชั่นสะสมตามกฎ (PCO = 3%, MCO = 1.5%, บวกเพิ่ม 1% สำหรับลูกค้าเงินสดเครดิต 1 วัน)</li>
-                  <li><strong>สิทธิ์ผู้ใช้:</strong> แบ่งสิทธิ์ DSR ให้เห็นเฉพาะฟอร์มสะสมยอด เคลมของแถม และช่องส่งของพร้อมแนบรูปถ่าย ส่วน Admin สามารถอนุมัติบิลและนำเข้า/ส่งออกข้อมูลได้</li>
-                  <li><strong>บีบอัดภาพถ่าย (Image Compression):</strong> ภาพหลักฐานบิลจัดซื้อและภาพถ่ายส่งของจะถูกย่อขนาดในเบราว์เซอร์อัตโนมัติ ช่วยรักษาความเร็วและขนาดของไฟล์ระบบให้เสถียรในระยะยาว</li>
+                  <li><strong>ขั้นที่ 1:</strong> เปิดไฟล์ <a href="https://docs.google.com/spreadsheets/d/1RJUff_c7NA8tt64nybrloH83KgYypmtzBr4PhIRSUmE/edit" target="_blank" style="color:var(--castrol-green);text-decoration:underline;">Google Sheets ของคุณ</a> แล้วไปที่เมนูด้านบน <strong>ส่วนขยาย (Extensions) &gt; Apps Script</strong></li>
+                  <li><strong>ขั้นที่ 2:</strong> ลบโค้ดเดิมใน <code>Code.gs</code> ออกทั้งหมด แล้วคัดลอกโค้ดจากไฟล์ <code>google-apps-script.gs</code> ในโปรเจกต์นี้ไปวางแทน จากนั้นกด <strong>Save (Ctrl+S)</strong></li>
+                  <li><strong>ขั้นที่ 3:</strong> กดปุ่มสีน้ำเงินมุมขวาบน <strong>การทำให้ใช้งานได้ (Deploy) &gt; การทำให้ใช้งานได้รายการใหม่ (New deployment)</strong></li>
+                  <li><strong>ขั้นที่ 4:</strong> คลิกไอคอนรูปเฟือง เลือกประเภทเป็น <strong>เว็บแอป (Web app)</strong> ตั้งค่าดังนี้:
+                    <br>• ดำเนินการในฐานะ (Execute as): <strong>ฉัน (Me)</strong>
+                    <br>• ผู้ที่มีสิทธิ์เข้าถึง (Who has access): <strong>ทุกคน (Anyone)</strong>
+                  </li>
+                  <li><strong>ขั้นที่ 5:</strong> กดปุ่ม Deploy อนุญาตสิทธิ์ให้เรียบร้อย แล้วคัดลอก <strong>Web app URL</strong> ที่ได้มาวางในช่องด้านซ้ายมือ แล้วกด <strong>บันทึก URL & ซิงค์ข้อมูล</strong> ระบบจะสร้างตาราง <code>DSRs</code>, <code>Customers</code>, <code>Transactions</code> พร้อมโอนข้อมูลตั้งต้น 213 ร้านค้าเข้า Google Sheets ให้อัตโนมัติทันที!</li>
                 </ul>
               </div>
             </div>
@@ -654,6 +878,7 @@
             <div class="val text-info" id="modal-stat-available">0.00 ฿</div>
           </div>
         </div>
+        <p class="text-muted text-xs" id="modal-stat-projected" style="margin: 6px 0 0; display: none;"></p>
 
         <!-- Right Content: Detailed Tables (Statement) -->
         <div class="ledger-history-widescreen">

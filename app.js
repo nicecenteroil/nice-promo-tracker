@@ -26,8 +26,9 @@ const roleSelect = document.getElementById('role-select');
 // ==========================================
 // CORE APP INITIALIZATION
 // ==========================================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   db.initDB();
+  db.onSyncStatusChange(updateCloudStatusUI);
   
   // Load User Theme Preference
   const savedTheme = localStorage.getItem('castrol_theme') || 'dark-theme';
@@ -55,7 +56,49 @@ document.addEventListener('DOMContentLoaded', () => {
   if (window.lucide) {
     window.lucide.createIcons();
   }
+
+  // Auto-sync from Google Sheets if Web App URL is configured
+  if (db.getGasUrl()) {
+    const res = await db.syncFromCloud();
+    if (res.ok) {
+      refreshAllActiveViews();
+    }
+  } else {
+    updateCloudStatusUI('offline', 'โหมดออฟไลน์ (Local Cache)');
+  }
 });
+
+function updateCloudStatusUI(state, message) {
+  const dotEl = document.getElementById('cloud-status-dot');
+  const textEl = document.getElementById('cloud-status-text');
+  const lastSyncEl = document.getElementById('last-sync-info');
+
+  if (textEl && message) {
+    textEl.innerText = message;
+  }
+  if (dotEl) {
+    if (state === 'synced') {
+      dotEl.style.backgroundColor = 'var(--color-success)';
+    } else if (state === 'syncing') {
+      dotEl.style.backgroundColor = 'var(--color-warning)';
+    } else if (state === 'error') {
+      dotEl.style.backgroundColor = 'var(--color-danger)';
+    } else {
+      dotEl.style.backgroundColor = 'var(--text-muted)';
+    }
+  }
+  if (lastSyncEl) {
+    const lastSync = db.getLastSyncTime();
+    lastSyncEl.innerText = lastSync
+      ? `ซิงค์กับ Google Sheets ล่าสุดเมื่อ: ${new Date(lastSync).toLocaleString('th-TH')}`
+      : 'ยังไม่ได้ซิงค์ข้อมูลกับ Google Sheets';
+  }
+}
+
+function refreshAllActiveViews() {
+  updateApprovalBadgeCount();
+  switchTab(currentTab);
+}
 
 // ==========================================
 // ROLE PERMISSIONS CONTROL
@@ -296,11 +339,28 @@ function setupEventListeners() {
 
   // Database Management Handlers (Settings Tab)
   document.getElementById('btn-export-db').addEventListener('click', handleDatabaseExport);
-  document.getElementById('btn-trigger-import').addEventListener('click', () => {
-    document.getElementById('import-db-input').click();
-  });
-  document.getElementById('import-db-input').addEventListener('change', handleDatabaseImport);
   document.getElementById('btn-reset-db').addEventListener('click', handleDatabaseReset);
+
+  // ตั้งต้นยอดยกมา & ปิดงวด (Settings Tab)
+  document.getElementById('btn-download-opening-template').addEventListener('click', handleDownloadOpeningTemplate);
+  document.getElementById('btn-trigger-opening-import').addEventListener('click', () => {
+    document.getElementById('opening-csv-input').click();
+  });
+  document.getElementById('opening-csv-input').addEventListener('change', handleOpeningImport);
+
+  // Google Sheets Cloud Sync Handlers
+  const headerSyncBtn = document.getElementById('btn-header-sync');
+  if (headerSyncBtn) {
+    headerSyncBtn.addEventListener('click', handleManualSyncFromCloud);
+  }
+  const saveGasUrlBtn = document.getElementById('btn-save-gas-url');
+  if (saveGasUrlBtn) {
+    saveGasUrlBtn.addEventListener('click', handleSaveGasUrl);
+  }
+  const pullCloudBtn = document.getElementById('btn-pull-cloud');
+  if (pullCloudBtn) {
+    pullCloudBtn.addEventListener('click', handleManualSyncFromCloud);
+  }
 
   // ==========================================
   // NEW MODALS EVENT LISTENERS
@@ -368,6 +428,26 @@ function setupEventListeners() {
   // Modal Forms Submit
   document.getElementById('earn-modal-form').addEventListener('submit', handleEarnModalFormSubmit);
   document.getElementById('claim-modal-form').addEventListener('submit', handleClaimModalFormSubmit);
+
+  // Promo Calc & sales_raw Sync Listeners
+  const btnSyncSalesRaw = document.getElementById('btn-sync-sales-raw');
+  if (btnSyncSalesRaw) {
+    btnSyncSalesRaw.addEventListener('click', handleSyncSalesRawClick);
+  }
+  const btnUploadSalesRawCsv = document.getElementById('btn-upload-sales-raw-csv');
+  const salesRawCsvInput = document.getElementById('sales-raw-csv-input');
+  if (btnUploadSalesRawCsv && salesRawCsvInput) {
+    btnUploadSalesRawCsv.addEventListener('click', () => salesRawCsvInput.click());
+    salesRawCsvInput.addEventListener('change', handleSalesRawCsvUpload);
+  }
+
+  ['audit-search-input', 'audit-filter-period', 'audit-filter-promo', 'audit-only-unclaimed-checkbox'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('input', renderPromoAuditTab);
+      el.addEventListener('change', renderPromoAuditTab);
+    }
+  });
 }
 
 // Switch tabs and trigger refresh of active views
@@ -407,6 +487,11 @@ window.switchTab = function(tabId) {
       pageSubtitleEl.innerText = 'สถิติงบประมาณสะสมและการเคลมแยกตามพนักงานขาย DSR';
       renderDsrTab();
       break;
+    case 'promo-calc':
+      pageTitleEl.innerText = 'คำนวณโปรโมชั่น & ยอดสะสม (sales_raw)';
+      pageSubtitleEl.innerText = 'ตรวจสอบสิทธิ์ของแถมและคำนวณยอดค้างแถมเป็นเงินสะสมอัตโนมัติ (เริ่มเดือน 10)';
+      renderPromoAuditTab();
+      break;
     case 'earn':
       pageTitleEl.innerText = 'สะสมงบประมาณใหม่';
       pageSubtitleEl.innerText = 'คำนวณและสะสมงบประมาณส่งเสริมการขายจากบิลคาสตรอล';
@@ -425,7 +510,8 @@ window.switchTab = function(tabId) {
       break;
     case 'settings':
       pageTitleEl.innerText = 'ตั้งค่าระบบฐานข้อมูล';
-      pageSubtitleEl.innerText = 'สำรองข้อมูลและจัดการสภาพแวดล้อมจำลอง';
+      pageSubtitleEl.innerText = 'เชื่อมต่อ Google Sheets ออนไลน์และจัดการข้อมูลสำรอง';
+      renderSettingsTab();
       break;
   }
 
@@ -675,6 +761,12 @@ window.openLedger = function(customerId) {
     availableEl.className = 'val text-info';
   }
 
+  const projectedEl = document.getElementById('modal-stat-projected');
+  if (projectedEl) {
+    projectedEl.style.display = stats.projected > 0 ? 'block' : 'none';
+    projectedEl.innerText = `คาดการณ์โปรรายไตรมาส (ยังเบิกไม่ได้ จะลงบัญชีตอนปิดไตรมาส): ${stats.projected.toLocaleString('th-TH')} ฿`;
+  }
+
   // Render Ledger History Table (Simplified - No Qty/DSR/Invoice clutter per row)
   const txns = db.getTransactions()
     .filter(t => t.customerId === customerId)
@@ -696,7 +788,7 @@ window.openLedger = function(customerId) {
       let statusHtml = '';
 
       if (t.type === 'earn') {
-        earnCol = `<span class="text-success font-semibold">+${t.promoVal.toLocaleString('th-TH')} ฿</span>`;
+        earnCol = `<span class="${t.promoVal >= 0 ? 'text-success' : 'text-danger'} font-semibold">${t.promoVal >= 0 ? '+' : ''}${t.promoVal.toLocaleString('th-TH')} ฿</span>`;
         statusHtml = `<span class="status-tag approved">สะสมสำเร็จ</span>`;
       } else if (t.type === 'claim') {
         let receiptLink = '';
@@ -1370,6 +1462,10 @@ function renderApproval() {
 
 // Approve claim
 window.approveClaim = function(txnId, customerName) {
+  const overflow = db.getClaimOverflow(txnId);
+  if (overflow > 0 && !confirm(`ใบเบิกนี้เกินยอดคงเหลือของร้าน ${overflow.toLocaleString('th-TH')} ฿\nถ้าอนุมัติ ยอดร้านจะติดลบ และหักจากยอดที่ร้านได้งวดถัดไป\n\nยืนยันอนุมัติ?`)) {
+    return;
+  }
   const success = db.approveClaim(txnId);
   if (success) {
     showToast('อนุมัติบิลสำเร็จ', `อนุมัติของแถมของร้าน "${customerName}" เรียบร้อยแล้ว (สถานะรอนำส่งของ)`, 'success');
@@ -1419,8 +1515,70 @@ function updateApprovalBadgeCount() {
 }
 
 // ==========================================
-// DATA BACKUP & SETTINGS
+// DATA BACKUP & GOOGLE SHEETS SETTINGS
 // ==========================================
+function renderSettingsTab() {
+  const urlInput = document.getElementById('gas-webapp-url-input');
+  if (urlInput) {
+    urlInput.value = db.getGasUrl();
+  }
+  const lastSyncEl = document.getElementById('last-sync-info');
+  if (lastSyncEl) {
+    const lastSync = db.getLastSyncTime();
+    lastSyncEl.innerText = lastSync
+      ? `ซิงค์กับ Google Sheets ล่าสุดเมื่อ: ${new Date(lastSync).toLocaleString('th-TH')}`
+      : 'ยังไม่ได้ซิงค์ข้อมูลกับ Google Sheets';
+  }
+  renderPeriodsList();
+}
+
+async function handleSaveGasUrl() {
+  const urlInput = document.getElementById('gas-webapp-url-input');
+  const url = urlInput ? urlInput.value.trim() : '';
+
+  if (!url) {
+    db.setGasUrl('');
+    updateCloudStatusUI('offline', 'โหมดออฟไลน์ (Local Cache)');
+    showToast('บันทึกสำเร็จ', 'ยกเลิกการเชื่อมต่อ Google Sheets แล้ว (ทำงานโหมดออฟไลน์)', 'info');
+    return;
+  }
+
+  if (!url.startsWith('https://script.google.com/')) {
+    showToast('URL ไม่ถูกต้อง', 'กรุณาวางลิงก์ Web App URL จาก Google Apps Script ที่ขึ้นต้นด้วย https://script.google.com/...', 'warning');
+    return;
+  }
+
+  db.setGasUrl(url);
+  showToast('กำลังเชื่อมต่อ...', 'กำลังซิงค์ข้อมูลกับ Google Sheets ของคุณ...', 'info');
+
+  const res = await db.syncFromCloud({ autoSeedIfEmpty: true });
+  if (res.ok) {
+    showToast('เชื่อมต่อสำเร็จ!', 'ซิงค์ฐานข้อมูลกับ Google Sheets เรียบร้อยแล้ว', 'success');
+    refreshAllActiveViews();
+  } else {
+    showToast('เชื่อมต่อไม่สำเร็จ', `ไม่สามารถติดต่อ Apps Script ได้ กรุณาตรวจสอบว่าตั้งค่าสิทธิ์เป็น "ทุกคน (Anyone)" แล้ว`, 'error');
+  }
+}
+
+async function handleManualSyncFromCloud() {
+  if (!db.getGasUrl()) {
+    showToast('ยังไม่ได้เชื่อมต่อ', 'กรุณาใส่ลิงก์ Web App URL ในเมนู "ตั้งค่าระบบ" ก่อนซิงค์ข้อมูล', 'warning');
+    if (currentRole === 'admin') {
+      switchTab('settings');
+    }
+    return;
+  }
+
+  showToast('กำลังซิงค์ข้อมูล...', 'กำลังดึงข้อมูลล่าสุดจาก Google Sheets...', 'info');
+  const res = await db.syncFromCloud({ autoSeedIfEmpty: true });
+  if (res.ok) {
+    showToast('ซิงค์ข้อมูลสำเร็จ', 'อัปเดตข้อมูลล่าสุดจาก Google Sheets เรียบร้อยแล้ว', 'success');
+    refreshAllActiveViews();
+  } else {
+    showToast('ซิงค์ล้มเหลว', 'ไม่สามารถดึงข้อมูลจาก Google Sheets ได้ในขณะนี้', 'error');
+  }
+}
+
 function handleDatabaseExport() {
   const jsonStr = db.exportData();
   const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(jsonStr);
@@ -1434,39 +1592,99 @@ function handleDatabaseExport() {
   showToast('ส่งออกสำเร็จ', 'ไฟล์ฐานข้อมูลถูกดาวน์โหลดเก็บไว้ที่เครื่องของคุณเรียบร้อย', 'success');
 }
 
-function handleDatabaseImport(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  document.getElementById('import-file-name').innerText = file.name;
-
-  const reader = new FileReader();
-  reader.onload = (evt) => {
-    const success = db.importData(evt.target.result);
-    if (success) {
-      showToast('นำเข้าข้อมูลสำเร็จ', 'ระบบทำการกู้คืนข้อมูลประวัติและงบสะสมทั้งหมดเรียบร้อยแล้ว', 'success');
-      updateApprovalBadgeCount();
-      setTimeout(() => {
-        location.reload();
-      }, 1000);
-    } else {
-      showToast('นำเข้าข้อมูลล้มเหลว', 'รูปแบบไฟล์ JSON ไม่ถูกต้องสำหรับระบบนี้', 'error');
-    }
-  };
-  reader.readAsText(file);
-}
-
 function handleDatabaseReset() {
-  if (confirm('⚠️ คำเตือน: คุณต้องการล้างข้อมูลปัจจุบันทั้งหมดเพื่อกลับไปใช้ข้อมูลจากสเปรดชีตจริงพฤษภาคม 2569 ใช่หรือไม่?')) {
-    localStorage.removeItem('castrol_promo_dsrs');
-    localStorage.removeItem('castrol_promo_customers');
-    localStorage.removeItem('castrol_promo_transactions');
-    showToast('รีเซ็ตสำเร็จ', 'กำลังโหลดฐานข้อมูลเดือน พ.ค. 2569 ใหม่...', 'info');
+  if (confirm('ล้างข้อมูลที่เก็บไว้ในเบราว์เซอร์เครื่องนี้ แล้วดึงใหม่จาก Google Sheets ใช่หรือไม่? (ข้อมูลบนชีตไม่ถูกลบ)')) {
+    db.clearLocalCache();
+    showToast('ล้างแคชแล้ว', 'กำลังโหลดข้อมูลใหม่จาก Google Sheets...', 'info');
     setTimeout(() => {
       location.reload();
-    }, 1000);
+    }, 800);
   }
 }
+
+// ==========================================
+// OPENING BALANCE & PERIOD CLOSE (Settings Tab)
+// ==========================================
+function handleDownloadOpeningTemplate() {
+  const dsrs = db.getDSRs();
+  const csvCell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['customerId', 'amount', 'note', 'customerName', 'dsr']];
+  db.getCustomers()
+    .slice()
+    .sort((a, b) => String(a.dsrId).localeCompare(String(b.dsrId)) || String(a.name).localeCompare(String(b.name)))
+    .forEach(c => {
+      rows.push([c.id, '', '', c.name, dsrs.find(d => d.id === c.dsrId)?.name || c.dsrId || '']);
+    });
+  const csv = '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  link.download = 'opening_balance_template_2569-09-30.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function handleOpeningImport(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const resultEl = document.getElementById('opening-import-result');
+  const reader = new FileReader();
+  reader.onload = async (evt) => {
+    const res = await db.importOpeningBalances(evt.target.result);
+    const parts = [`นำเข้า ${res.added} ร้าน${res.total !== undefined ? ` (รวม ${Math.round(res.total).toLocaleString('th-TH')} ฿)` : ''}`];
+    if (res.skipped?.length) parts.push(`ข้าม ${res.skipped.length} ร้าน (มียอดยกมาแล้ว)`);
+    if (res.unknown?.length) parts.push(`ไม่พบรหัสร้าน: ${res.unknown.slice(0, 10).join(', ')}${res.unknown.length > 10 ? '…' : ''}`);
+    if (res.invalid?.length) parts.push(`แถวรูปแบบผิด ${res.invalid.length} แถว`);
+    if (resultEl) resultEl.innerText = parts.join(' • ');
+    if (res.ok) {
+      showToast('นำเข้ายอดยกมาแล้ว', parts[0], 'success');
+    } else {
+      showToast('บันทึกลง Google Sheets ไม่สำเร็จ', res.error || 'กรุณาลองซิงค์ใหม่', 'error');
+    }
+    e.target.value = '';
+    refreshAllActiveViews();
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+function renderPeriodsList() {
+  const el = document.getElementById('periods-list');
+  if (!el) return;
+  const periods = db.getPeriods();
+  if (periods.length === 0) {
+    el.innerHTML = '<p class="text-muted text-sm">ยังไม่มีข้อมูลงวด (เชื่อมต่อ Google Sheets แล้วกดดึงข้อมูล)</p>';
+    return;
+  }
+  const firstOpen = periods.find(p => p.status !== 'closed');
+  el.innerHTML = periods.map(p => {
+    const closed = p.status === 'closed';
+    const closedInfo = closed && p.closedAt ? ` • ปิดเมื่อ ${new Date(p.closedAt).toLocaleString('th-TH')} โดย ${p.closedBy || '-'}` : '';
+    const btn = (!closed && firstOpen && firstOpen.periodKey === p.periodKey)
+      ? `<button class="btn btn-sm btn-primary" onclick="closePeriodFromUI('${p.periodKey}')">ปิดงวดนี้</button>`
+      : '';
+    return `<div class="flex-between" style="padding: 6px 0; border-bottom: 1px solid var(--border-color, rgba(128,128,128,0.2)); gap: 8px;">
+      <div><strong>${p.periodKey}</strong> <span class="status-tag ${closed ? 'approved' : 'pending'}">${closed ? 'ปิดแล้ว' : 'เปิดอยู่'}</span><span class="text-muted text-xs">${closedInfo}</span></div>
+      ${btn}
+    </div>`;
+  }).join('');
+}
+
+window.closePeriodFromUI = async function(periodKey) {
+  if (!confirm(`ปิดงวด ${periodKey}?\n\nระบบจะคำนวณโปรจาก sales_raw ล่าสุดก่อน แล้วล็อกยอดค้างแถมของงวดนี้ (แก้ภายหลังได้ด้วยรายการปรับยอดเท่านั้น)`)) return;
+  showToast('กำลังปิดงวด...', 'คำนวณโปรล่าสุดก่อนล็อกยอด', 'info');
+  const calc = await db.syncPromosFromSalesRaw({ startMonth: 10 });
+  if (!calc.ok) {
+    showToast('ปิดงวดไม่สำเร็จ', `คำนวณโปรไม่สำเร็จ: ${calc.error || ''}`, 'error');
+    return;
+  }
+  const res = await db.closePeriod(periodKey);
+  if (res.ok) {
+    const q = res.postedQuarterEntries ? ` • ลงยอดโปรรายไตรมาส ${res.postedQuarterEntries} รายการ` : '';
+    showToast('ปิดงวดแล้ว', `งวด ${periodKey} ถูกล็อกแล้ว${q}`, 'success');
+  } else {
+    showToast('ปิดงวดไม่สำเร็จ', res.error || '', 'error');
+  }
+  refreshAllActiveViews();
+};
 
 // ==========================================
 // UTILITY FUNCTIONS
@@ -2038,4 +2256,153 @@ function handleClaimModalFormSubmit(e) {
   renderCustomers();
   renderDashboard();
   renderPendingDeliveries();
+}
+
+// ==========================================
+// PROMO CALCULATION & SALES_RAW AUDIT HANDLERS
+// ==========================================
+async function handleSyncSalesRawClick() {
+  const btn = document.getElementById('btn-sync-sales-raw');
+  if (btn) btn.disabled = true;
+
+  showToast('กำลังคำนวณโปรโมชั่น', 'กำลังดึงข้อมูล sales_raw (ตั้งแต่เดือน 10) และเทียบเงื่อนไขโปรโมชั่น...', 'info');
+  const res = await db.syncPromosFromSalesRaw({ startMonth: 10 });
+
+  if (btn) btn.disabled = false;
+
+  if (res.ok) {
+    showToast(
+      'คำนวณยอดสะสมสำเร็จ!',
+      `ประมวลผล ${res.processedRowsCount.toLocaleString('th-TH')} แถว • พบรายการเข้าเกณฑ์โปรฯ ${res.auditRecords.length} รายการ (สร้างยอดสะสม ${res.autoTransactions.length} รายการ)`,
+      'success'
+    );
+    renderPromoAuditTab();
+    renderDashboard();
+    renderCustomers();
+  } else {
+    showToast('ดึงข้อมูลไม่สำเร็จ', res.error || 'กรุณาตรวจสอบการตั้งค่า Web App URL หรืออัปโหลดไฟล์ sales_raw.csv', 'warning');
+  }
+}
+
+function handleSalesRawCsvUpload(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = async (evt) => {
+    const csvText = evt.target.result;
+    showToast('กำลังประมวลผลไฟล์ CSV', `กำลังคำนวณโปรโมชั่นจากไฟล์ ${file.name}...`, 'info');
+    const res = await db.syncPromosFromSalesRaw({ csvText, startMonth: 10 });
+    if (res.ok) {
+      showToast(
+        'คำนวณจากไฟล์ CSV สำเร็จ!',
+        `ประมวลผล ${res.processedRowsCount.toLocaleString('th-TH')} แถว (ตั้งแต่เดือน 10) • สร้างยอดสะสม ${res.autoTransactions.length} รายการ`,
+        'success'
+      );
+      renderPromoAuditTab();
+      renderDashboard();
+      renderCustomers();
+    } else {
+      showToast('เกิดข้อผิดพลาด', res.error || 'ไม่สามารถอ่านไฟล์ CSV ได้', 'warning');
+    }
+    e.target.value = '';
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+function renderPromoAuditTab() {
+  const allAudit = db.getPromoAudit() || [];
+  const searchVal = (document.getElementById('audit-search-input')?.value || '').trim().toLowerCase();
+  const periodVal = document.getElementById('audit-filter-period')?.value || '';
+  const promoVal = document.getElementById('audit-filter-promo')?.value || '';
+  const onlyUnclaimed = document.getElementById('audit-only-unclaimed-checkbox')?.checked;
+
+  // คำนวณยอดรวมทั้งหมด
+  let totalEntitled = 0;
+  let totalFoc = 0;
+  let totalNet = 0;
+
+  allAudit.forEach(a => {
+    totalEntitled += Number(a.entitledValue || 0);
+    totalFoc += Number(a.actualFocValue || 0);
+    totalNet += Number(a.netAccumulatedValue || 0);
+  });
+
+  const statCountEl = document.getElementById('audit-stat-count');
+  const statEntitledEl = document.getElementById('audit-stat-entitled');
+  const statFocEl = document.getElementById('audit-stat-foc');
+  const statNetEl = document.getElementById('audit-stat-net');
+
+  if (statCountEl) statCountEl.innerHTML = `${allAudit.length.toLocaleString('th-TH')} <span class="currency">รายการ</span>`;
+  if (statEntitledEl) statEntitledEl.innerHTML = `${Math.round(totalEntitled).toLocaleString('th-TH')} <span class="currency">฿</span>`;
+  if (statFocEl) statFocEl.innerHTML = `${Math.round(totalFoc).toLocaleString('th-TH')} <span class="currency">฿</span>`;
+  if (statNetEl) statNetEl.innerHTML = `${Math.round(totalNet).toLocaleString('th-TH')} <span class="currency">฿</span>`;
+
+  // กรองรายการตามตัวกรอง
+  const filtered = allAudit.filter(a => {
+    if (onlyUnclaimed && Number(a.netAccumulatedValue || 0) <= 0) return false;
+    if (periodVal && a.periodKey !== periodVal) return false;
+    if (promoVal) {
+      if (promoVal === 'MCO') {
+        if (!String(a.promoId || '').startsWith('MCO_')) return false;
+      } else if (a.promoId !== promoVal) {
+        return false;
+      }
+    }
+    if (searchVal) {
+      const hay = `${a.customerId} ${a.customerName} ${a.promoName} ${a.segCode} ${a.dsrId}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  // เรียงลำดับจากยอดเงินสะสมมากไปน้อย
+  filtered.sort((a, b) => Number(b.netAccumulatedValue || 0) - Number(a.netAccumulatedValue || 0));
+
+  const tbody = document.getElementById('promo-audit-tbody');
+  if (!tbody) return;
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="10" class="text-center text-muted" style="padding: 28px;">
+          ${allAudit.length === 0
+            ? 'ยังไม่มีข้อมูลการคำนวณ กดปุ่ม <strong>"ดึงข้อมูล sales_raw & คำนวณยอดสะสม"</strong> ด้านบนเพื่อเริ่มประมวลผลตั้งแต่เดือน 10'
+            : 'ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา'}
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(a => {
+    const netVal = Number(a.netAccumulatedValue || 0);
+    return `
+      <tr>
+        <td><span class="badge" style="background: rgba(255,255,255,0.08);">${a.periodLabel || a.periodKey}</span></td>
+        <td>
+          <div style="font-weight: 600;">${a.customerName}</div>
+          <div class="text-muted text-xs">รหัส: ${a.customerId} • DSR: ${a.dsrId}</div>
+        </td>
+        <td><span class="tag-province">${a.segCode || a.channel}</span></td>
+        <td><div style="font-weight: 500;">${a.promoName}</div></td>
+        <td style="text-align:right; font-weight: 600;">${Number(a.qualifyingCases || 0).toLocaleString('th-TH')} ลัง</td>
+        <td class="text-sm">${a.tierBreakdownText || '-'}</td>
+        <td class="text-sm">
+          <div>${a.entitledText}</div>
+          <div class="text-muted text-xs">(มูลค่า ${Number(a.entitledValue || 0).toLocaleString('th-TH')} ฿)</div>
+        </td>
+        <td class="text-sm">
+          <div>${a.actualText}</div>
+          ${Number(a.actualFocValue || 0) > 0 ? `<div class="text-muted text-xs">(-${Number(a.actualFocValue || 0).toLocaleString('th-TH')} ฿)</div>` : ''}
+        </td>
+        <td class="text-sm" style="color: ${netVal > 0 ? 'var(--color-warning)' : 'var(--text-muted)'}; font-weight: 500;">
+          ${a.unclaimedText}
+        </td>
+        <td style="text-align:right; font-weight: 700; font-size: 15px; color: ${netVal > 0 ? 'var(--color-success)' : 'var(--text-muted)'};">
+          ${netVal > 0 ? `+${netVal.toLocaleString('th-TH')} ฿` : '0 ฿'}
+        </td>
+      </tr>
+    `;
+  }).join('');
 }
