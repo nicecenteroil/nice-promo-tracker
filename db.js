@@ -19,8 +19,9 @@ const KEY_PERIODS = 'castrol_promo_periods';
 const KEY_PROMO_AUDIT = 'castrol_promo_audit';
 const KEY_SALES_SUMMARY = 'castrol_promo_sales_summary';
 const KEY_ENROLLMENTS = 'castrol_promo_enrollments';
-const KEY_AUTH_PIN = 'castrol_promo_pin';
-const KEY_AUTH_ROLE = 'castrol_promo_auth_role'; // 'admin' | 'team'
+const KEY_AUTH_TOKEN = 'castrol_promo_token';
+const KEY_AUTH_ROLE = 'castrol_promo_auth_role'; // 'owner' | 'sup' | 'dsr'
+const KEY_AUTH_USER = 'castrol_promo_auth_user'; // { name, email, role, territories }
 const KEY_GAS_URL = 'castrol_promo_gas_url';
 const KEY_LAST_SYNC = 'castrol_promo_last_sync';
 const DB_VERSION = 'v4-ledger';
@@ -60,7 +61,7 @@ export const ENTRY_TYPE_LABELS = {
 const DEFAULT_GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyWPEo6i-G2gLbtjgZSBcxqmimGns74k-uTQYi1uynuyk5FWzPjrYaUnOcS66OshY0K4w/exec';
 
 // ==========================================
-// PIN (2 ระดับ) — Apps Script เป็นคนตรวจ หน้าเว็บแค่จำไว้ในเครื่อง
+// เข้าใช้งานด้วยลิงก์รายคน (?k=<token> จากชีต Tokens) — Apps Script เป็นคนตรวจ
 // ==========================================
 let authErrorListener = null;
 
@@ -68,61 +69,109 @@ export function onAuthError(callback) {
   authErrorListener = callback;
 }
 
+// 'owner' | 'sup' | 'dsr' | ''
 export function getAuthRole() {
   return localStorage.getItem(KEY_AUTH_ROLE) || '';
 }
 
-function getPin() {
-  return localStorage.getItem(KEY_AUTH_PIN) || '';
+export function isOwner() {
+  return getAuthRole() === 'owner';
+}
+
+export function getAuthUser() {
+  return readJson(KEY_AUTH_USER, null);
+}
+
+export function getToken() {
+  return localStorage.getItem(KEY_AUTH_TOKEN) || '';
+}
+
+/**
+ * อ่าน token จากลิงก์ (?k=...) เก็บไว้ในเครื่อง แล้วลบออกจากแถบที่อยู่ (กันติดไปกับภาพแคปหน้าจอ)
+ * คืนค่า token ใหม่ ถ้ามีในลิงก์
+ */
+export function captureTokenFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const k = (url.searchParams.get('k') || '').trim();
+    if (!k) return '';
+    if (k !== getToken()) {
+      // เปลี่ยนคน: ล้างสิทธิ์ มุมมอง และข้อมูลของคนก่อนในเครื่องนี้
+      localStorage.removeItem(KEY_AUTH_ROLE);
+      localStorage.removeItem(KEY_AUTH_USER);
+      localStorage.removeItem('castrol_active_role');
+      clearLocalCache();
+    }
+    localStorage.setItem(KEY_AUTH_TOKEN, k);
+    url.searchParams.delete('k');
+    window.history.replaceState({}, document.title, url.pathname + (url.search || '') + url.hash);
+    return k;
+  } catch (err) {
+    return '';
+  }
 }
 
 export function logout() {
-  localStorage.removeItem(KEY_AUTH_PIN);
+  localStorage.removeItem(KEY_AUTH_TOKEN);
   localStorage.removeItem(KEY_AUTH_ROLE);
+  localStorage.removeItem(KEY_AUTH_USER);
   clearLocalCache();
 }
 
 /**
- * ส่งคำสั่งไป Apps Script พร้อม PIN (POST text/plain ไม่ติด CORS preflight และ PIN ไม่อยู่ใน URL)
+ * ส่งคำสั่งไป Apps Script พร้อม token (POST text/plain ไม่ติด CORS preflight)
  */
-async function gasRequest(payload, pinOverride) {
+async function gasRequest(payload) {
   const gasUrl = getGasUrl();
   if (!gasUrl) return null;
   const res = await fetch(gasUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...payload, pin: pinOverride !== undefined ? pinOverride : getPin() }),
+    body: JSON.stringify({ ...payload, token: getToken() }),
     redirect: 'follow'
   });
   const data = await res.json();
-  if (data && data.authError && pinOverride === undefined && typeof authErrorListener === 'function') {
+  if (data && data.authError && payload.action !== 'login' && typeof authErrorListener === 'function') {
     authErrorListener(data.error);
   }
   return data;
 }
 
 /**
- * เข้าสู่ระบบด้วย PIN -> { ok, role } (role: admin | team)
+ * ตรวจ token ที่เก็บไว้กับ Apps Script -> { ok, role, user }
  */
-export async function login(pin) {
+export async function login() {
   if (!getGasUrl()) return { ok: false, error: 'ยังไม่ได้ตั้งค่า URL ของ Apps Script' };
+  if (!getToken()) return { ok: false, error: 'กรุณาเปิดจากลิงก์ที่ได้รับ' };
   try {
-    const data = await gasRequest({ action: 'login' }, String(pin || '').trim());
-    if (!data || !data.ok) return { ok: false, error: data?.error || 'เข้าสู่ระบบไม่สำเร็จ' };
-    localStorage.setItem(KEY_AUTH_PIN, String(pin).trim());
+    const data = await gasRequest({ action: 'login' });
+    if (!data || !data.ok) {
+      localStorage.removeItem(KEY_AUTH_ROLE);
+      localStorage.removeItem(KEY_AUTH_USER);
+      return { ok: false, error: data?.error || 'เข้าสู่ระบบไม่สำเร็จ' };
+    }
     localStorage.setItem(KEY_AUTH_ROLE, data.role);
-    return { ok: true, role: data.role };
+    writeJson(KEY_AUTH_USER, data.user || null);
+    return { ok: true, role: data.role, user: data.user };
   } catch (err) {
-    return { ok: false, error: 'เชื่อมต่อ Apps Script ไม่ได้ ตรวจสอบ URL หรืออินเทอร์เน็ต' };
+    return { ok: false, error: 'เชื่อมต่อ Apps Script ไม่ได้ ตรวจสอบอินเทอร์เน็ต' };
   }
 }
 
-export async function changePins(adminPin, teamPin) {
-  const res = await postToCloud({ action: 'changePins', adminPin, teamPin });
-  if (res && res.ok && adminPin && getAuthRole() === 'admin') {
-    localStorage.setItem(KEY_AUTH_PIN, String(adminPin).trim());
-  }
-  return res || { ok: false, error: 'ยังไม่ได้เชื่อมต่อ Apps Script' };
+/**
+ * ใช้ลิงก์/token ที่วางเอง (กรณีเปิดลิงก์แล้ว token ไม่ติดมา เช่น เปิดจากแอปที่ตัด URL)
+ */
+export function setTokenManually(linkOrToken) {
+  const str = String(linkOrToken || '').trim();
+  const m = str.match(/[?&]k=([^&#\s]+)/);
+  const k = m ? decodeURIComponent(m[1]) : str;
+  if (!k) return false;
+  localStorage.setItem(KEY_AUTH_TOKEN, k);
+  localStorage.removeItem(KEY_AUTH_ROLE);
+  localStorage.removeItem(KEY_AUTH_USER);
+  localStorage.removeItem('castrol_active_role');
+  clearLocalCache();
+  return true;
 }
 
 // Callback แจ้งสถานะการซิงค์ให้ UI ทราบ ('offline' | 'syncing' | 'synced' | 'error')
@@ -195,8 +244,8 @@ function getClosedPeriodSet() {
 }
 
 function currentUserLabel() {
-  const territory = localStorage.getItem('castrol_active_role') || '';
-  return getAuthRole() === 'admin' ? 'admin' : `team:${territory}`;
+  const u = getAuthUser();
+  return (u && (u.name || u.email)) || getAuthRole() || 'unknown';
 }
 
 // ล้างแคชเวอร์ชันเก่า (Transactions แบบเดิม + mock data)

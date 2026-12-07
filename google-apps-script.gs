@@ -3,7 +3,7 @@
  * CASTROL PROMO TRACKER - GOOGLE APPS SCRIPT BACKEND (Google Sheets + Drive)
  * GAS project: nice-promo-tracker (ผูกกับ Spreadsheet 1RJUff…)
  * v4-ledger: ข้อมูลหลักอยู่ที่ชีต Ledger / Claims / Periods (ชีต Transactions เดิมเก็บไว้อ่านอย่างเดียว)
- * v5-pin: ทุกคำสั่งต้องแนบ PIN (ตั้งด้วย setupPins) ร้านสะสมของ DSR อยู่ที่ชีต Enrollments
+ * v6-token: เข้าใช้ด้วยลิงก์รายคน ?k=<token> จากชีต Tokens (ไฟล์ DSR Dashboard MASTER) ร้านสะสมของ DSR อยู่ที่ชีต Enrollments
  * ============================================================================
  * ไฟล์ Google Sheets: https://docs.google.com/spreadsheets/d/1RJUff_c7NA8tt64nybrloH83KgYypmtzBr4PhIRSUmE/edit
  *
@@ -17,8 +17,8 @@
  *    - ดำเนินการในฐานะ (Execute as): เลือก "ฉัน (Me)"
  *    - ผู้ที่มีสิทธิ์เข้าถึง (Who has access): เลือก "ทุกคน (Anyone)"
  * 6. กด "การทำให้ใช้งานได้ (Deploy)" > กดอนุญาตสิทธิ์ (Authorize access -> Advanced -> Go to ... unsafe -> Allow)
- * 7. คัดลอก "URL ของเว็บแอป (Web app URL)" ที่ลงท้ายด้วย /exec ไปวางในหน้าใส่ PIN ของเว็บ (ลิงก์ "ตั้งค่าการเชื่อมต่อ")
- * 8. ตั้ง PIN ครั้งแรก: แก้ค่าในฟังก์ชัน setupPins (PIN ภูม/เฟิร์น และ PIN ทีมขาย ตัวเลข 4–8 หลัก) แล้วเลือก setupPins กด Run
+ * 7. URL ของเว็บแอป (Web app URL) ใส่ไว้ใน db.js แล้ว (DEFAULT_GAS_WEB_APP_URL)
+ * 8. ผู้ใช้เข้าด้วยลิงก์ https://promo-tracker.nicecenter.co.th/?k=<token> (token จากชีต Tokens ใช้ตัวเดียวกับ com.nicecenter.co.th)
  * ============================================================================
  */
 
@@ -143,73 +143,131 @@ function setupSheets() {
 }
 
 // ==========================================
-// PIN 2 ระดับ (เก็บใน Script Properties — ไม่อยู่ในชีต)
-//   ADMIN_PIN = ภูม/เฟิร์น: เห็นทุกอย่าง อนุมัติ ปิดงวด คำนวณโปร ตั้งค่า
-//   TEAM_PIN  = ทีมขาย (รหัสเดียวกันทุกคน): ดูร้าน เพิ่ม/เอาร้านสะสมออก เบิกของ บันทึกส่งของ
+// เข้าใช้งานด้วยลิงก์รายคน (token) — ใช้ชีต Tokens เดิมในไฟล์ DSR Dashboard (MASTER)
+//   ลิงก์: https://promo-tracker.nicecenter.co.th/?k=<token>
+//   role ในชีต Tokens:
+//     owner -> ผู้ดูแล (ภูม/เฟิร์น): เห็นทุกอย่าง อนุมัติ ปิดงวด คำนวณโปร ตั้งค่า
+//     sup / admin -> ดูได้ทุกเขต สลับเขตได้ เพิ่มร้านสะสม เบิกของ บันทึกส่งของ (อนุมัติไม่ได้)
+//     dsr -> เฉพาะเขตตัวเอง (เขต = ข้อความก่อน ":" ในคอลัมน์ ชื่อ เช่น "สุพรรณบุรี 1 : นา")
+//   ปิดสิทธิ์รายคน: ตั้ง active = FALSE ในชีต Tokens
 // ==========================================
-// ตั้งครั้งแรก: แก้ 2 บรรทัดด้านล่าง แล้วเลือกฟังก์ชัน setupPins กด Run (เปลี่ยนภายหลังได้จากหน้าตั้งค่าในเว็บ)
-function setupPins() {
-  const ADMIN = 'ใส่PINภูม-เฟิร์น';
-  const TEAM = 'ใส่PINทีมขาย';
-  validateNewPins(ADMIN, TEAM);
-  PropertiesService.getScriptProperties().setProperties({ ADMIN_PIN: ADMIN, TEAM_PIN: TEAM });
-  console.log('ตั้ง PIN เรียบร้อย');
-}
+const TOKENS_SHEET_NAME = 'Tokens';
 
-function validateNewPins(adminPin, teamPin) {
-  const a = String(adminPin || '').trim();
-  const t = String(teamPin || '').trim();
-  if (!/^\d{4,8}$/.test(a) || !/^\d{4,8}$/.test(t)) throw new Error('PIN ต้องเป็นตัวเลข 4–8 หลัก');
-  if (a === t) throw new Error('PIN ผู้ดูแลกับ PIN ทีมขายต้องไม่ซ้ำกัน');
-}
-
-// action ที่ PIN ทีมขายทำได้ (ที่เหลือต้องใช้ PIN ผู้ดูแล)
+// action ที่ผู้ใช้ที่ไม่ใช่ owner ทำได้ (ที่เหลือต้องเป็น owner)
 const TEAM_ACTIONS = ['login', 'getAll', 'createClaim', 'updateClaim', 'addEnrollment', 'updateEnrollment', 'removeEnrollment'];
 // action อ่านอย่างเดียว ไม่ต้องล็อก
 const READ_ACTIONS = ['login', 'getAll', 'fetchSalesRaw'];
 
 /**
- * ตรวจ PIN -> 'admin' | 'team' | null
- * กันเดารหัส: ผิดเกิน 20 ครั้งใน 10 นาที ปิดการเข้าสู่ระบบ 10 นาที
+ * อ่านชีต Tokens -> { token: {email, name, role, territories} } (แคช 5 นาที)
  */
-function authenticate(pin) {
-  const props = PropertiesService.getScriptProperties();
-  const adminPin = props.getProperty('ADMIN_PIN');
-  const teamPin = props.getProperty('TEAM_PIN');
-  if (!adminPin || !teamPin) {
-    throw new Error('ยังไม่ได้ตั้ง PIN — เปิด Apps Script แล้วรันฟังก์ชัน setupPins ก่อน');
-  }
+function loadTokenMap() {
   const cache = CacheService.getScriptCache();
-  const fails = Number(cache.get('pin_fail') || 0);
-  if (fails >= 20) throw new Error('ใส่ PIN ผิดหลายครั้งเกินไป กรุณารอ 10 นาที');
-  const p = String(pin || '').trim();
-  if (p && p === adminPin) return 'admin';
-  if (p && p === teamPin) return 'team';
-  cache.put('pin_fail', String(fails + 1), 600);
-  return null;
+  const cached = cache.get('token_map_v1');
+  if (cached) return JSON.parse(cached);
+  const sheet = SpreadsheetApp.openById(SALES_RAW_SPREADSHEET_ID).getSheetByName(TOKENS_SHEET_NAME);
+  if (!sheet) throw new Error('ไม่พบชีต Tokens ในไฟล์ DSR Dashboard (MASTER)');
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h || '').trim().toLowerCase());
+  const col = name => headers.indexOf(name);
+  const iToken = col('token'), iEmail = col('email'), iName = headers.indexOf('ชื่อ'), iRole = col('role'), iActive = col('active');
+  const map = {};
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    const token = String(row[iToken] || '').trim();
+    const active = String(row[iActive]).toUpperCase() === 'TRUE' || row[iActive] === true;
+    if (!token || !active) continue;
+    const rawRole = String(row[iRole] || '').trim().toLowerCase();
+    const name = String(row[iName] || '').trim();
+    const role = rawRole === 'owner' ? 'owner' : (rawRole === 'sup' || rawRole === 'admin' ? 'sup' : 'dsr');
+    const territory = name.split(':')[0].trim();
+    map[token] = {
+      email: String(row[iEmail] || '').trim(),
+      name: name,
+      role: role,
+      territories: role === 'dsr' && territory ? [territory] : []
+    };
+  }
+  cache.put('token_map_v1', JSON.stringify(map), 300);
+  return map;
 }
 
 /**
- * GET: ใช้ทดสอบการเชื่อมต่อเท่านั้น (ข้อมูลทั้งหมดต้องขอผ่าน POST พร้อม PIN)
+ * ตรวจ token -> ข้อมูลผู้ใช้ หรือ null
+ * กันเดา: ผิดเกิน 20 ครั้งใน 10 นาที ปิดการเข้าใช้ 10 นาที
+ */
+function authenticate(token) {
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('token_fail') || 0);
+  if (fails >= 20) throw new Error('มีการเข้าใช้ด้วยลิงก์ที่ไม่ถูกต้องหลายครั้ง กรุณารอ 10 นาที');
+  const t = String(token || '').trim();
+  const user = t ? loadTokenMap()[t] : null;
+  if (!user) {
+    cache.put('token_fail', String(fails + 1), 600);
+    return null;
+  }
+  if (user.role === 'dsr' && user.territories.length === 0) {
+    throw new Error('ลิงก์นี้ยังไม่ได้ผูกกับเขตการขาย (คอลัมน์ ชื่อ ในชีต Tokens)');
+  }
+  return user;
+}
+
+function logAccess(ss, user) {
+  try {
+    let sheet = ss.getSheetByName('AccessLog');
+    if (!sheet) {
+      sheet = ss.insertSheet('AccessLog');
+      sheet.appendRow(['เวลา', 'email', 'ชื่อ', 'role']);
+    }
+    sheet.appendRow([new Date(), user.email, user.name, user.role]);
+  } catch (err) {
+    console.log('logAccess error: ' + err);
+  }
+}
+
+// ร้านของผู้ใช้ dsr (ใช้กรองข้อมูลและตรวจสิทธิ์)
+function customerIdsForTerritories(ss, territories) {
+  const set = {};
+  readSheetAsObjects(ss.getSheetByName('Customers'), SHEET_HEADERS.Customers).forEach(c => {
+    if (territories.indexOf(String(c.dsrId)) !== -1) set[String(c.id)] = true;
+  });
+  return set;
+}
+
+/**
+ * GET: ใช้ทดสอบการเชื่อมต่อเท่านั้น (ข้อมูลทั้งหมดต้องขอผ่าน POST พร้อม token)
  */
 function doGet(e) {
-  return jsonResponse({ ok: true, message: 'Connected to Castrol Promo Google Sheets', version: 'v5-pin' });
+  return jsonResponse({ ok: true, message: 'Connected to Castrol Promo Google Sheets', version: 'v6-token' });
 }
 
 /**
- * ข้อมูลทั้งหมดสำหรับหน้าเว็บ (ทีมขายไม่ได้รับ PromoAudit)
+ * ข้อมูลทั้งหมดสำหรับหน้าเว็บ
+ * owner: ทุกอย่าง / sup: ทุกเขต (ไม่มีรายละเอียดโปร) / dsr: เฉพาะร้านในเขตตัวเอง
  */
-function buildAllData(ss, role) {
-  const data = {
+function buildAllData(ss, user) {
+  const role = user.role;
+  const ownCust = role === 'dsr' ? customerIdsForTerritories(ss, user.territories) : null;
+  const mine = x => !ownCust || ownCust[String(x.customerId)];
+  const dsrs = readSheetAsObjects(ss.getSheetByName('DSRs'), SHEET_HEADERS.DSRs)
+    .map(d => ({ id: d.id, name: d.name, phone: d.phone }))
+    .filter(d => role !== 'dsr' || user.territories.indexOf(String(d.id)) !== -1);
+  const audit = readSheetAsObjects(ss.getSheetByName('PromoAudit'), SHEET_HEADERS.PromoAudit).map(a => ({
+    ...a,
+    periodKey: String(a.periodKey),
+    netAccumulatedValue: Number(a.netAccumulatedValue || 0)
+  }));
+  return {
     ok: true,
-    version: 'v5-pin',
+    version: 'v6-token',
     role: role,
-    dsrs: readSheetAsObjects(ss.getSheetByName('DSRs'), SHEET_HEADERS.DSRs).map(d => ({ id: d.id, name: d.name, phone: d.phone })),
-    customers: readSheetAsObjects(ss.getSheetByName('Customers'), SHEET_HEADERS.Customers),
+    user: { name: user.name, email: user.email, role: role, territories: user.territories },
+    dsrs: dsrs,
+    customers: readSheetAsObjects(ss.getSheetByName('Customers'), SHEET_HEADERS.Customers).filter(c => !ownCust || ownCust[String(c.id)]),
     periods: readPeriods(ss),
-    ledger: readLedger(ss),
-    claims: readClaims(ss),
-    enrollments: readEnrollments(ss),
+    ledger: readLedger(ss).filter(mine),
+    claims: readClaims(ss).filter(mine),
+    enrollments: readEnrollments(ss).filter(mine),
     salesSummary: readSheetAsObjects(ss.getSheetByName('SalesSummary'), SHEET_HEADERS.SalesSummary).map(s => ({
       ...s,
       customerId: String(s.customerId),
@@ -217,19 +275,14 @@ function buildAllData(ss, role) {
       sortOrder: Number(s.sortOrder || 0),
       buyCases: Number(s.buyCases || 0),
       buyAmount: Number(s.buyAmount || 0)
-    })),
+    })).filter(mine),
+    // ผู้ใช้ที่ไม่ใช่ owner ได้แค่ยอดคาดการณ์รายไตรมาสต่อร้าน (ไว้แสดง "คาดการณ์ Q4")
+    promoAudit: role === 'owner'
+      ? audit
+      : audit.filter(a => /-Q\d$/.test(a.periodKey)).filter(mine)
+          .map(a => ({ id: a.id, customerId: String(a.customerId), periodKey: a.periodKey, netAccumulatedValue: a.netAccumulatedValue })),
     updatedAt: new Date().toISOString()
   };
-  const audit = readSheetAsObjects(ss.getSheetByName('PromoAudit'), SHEET_HEADERS.PromoAudit).map(a => ({
-    ...a,
-    periodKey: String(a.periodKey),
-    netAccumulatedValue: Number(a.netAccumulatedValue || 0)
-  }));
-  // ทีมขายได้แค่ยอดคาดการณ์รายไตรมาสต่อร้าน (ไว้แสดง "คาดการณ์ Q4") ไม่ได้รายละเอียดทั้งหมด
-  data.promoAudit = role === 'admin'
-    ? audit
-    : audit.filter(a => /-Q\d$/.test(a.periodKey)).map(a => ({ id: a.id, customerId: String(a.customerId), periodKey: a.periodKey, netAccumulatedValue: a.netAccumulatedValue }));
-  return data;
 }
 
 function fetchSalesRawRows(startMonth) {
@@ -257,7 +310,7 @@ function fetchSalesRawRows(startMonth) {
 }
 
 /**
- * POST Endpoint: ทุกคำสั่งต้องแนบ pin
+ * POST Endpoint: ทุกคำสั่งต้องแนบ token (จากลิงก์รายคน)
  * Ledger = เขียนเพิ่มอย่างเดียว ยกเว้นแถว EARN_FOC อัตโนมัติของงวดที่ยังเปิด (แทนที่ได้ตอนคำนวณใหม่)
  */
 function doPost(e) {
@@ -269,28 +322,32 @@ function doPost(e) {
   }
   const action = payload.action;
 
-  // ---- ตรวจ PIN และสิทธิ์ ----
-  let role;
+  // ---- ตรวจ token และสิทธิ์ ----
+  let user;
   try {
-    role = authenticate(payload.pin);
+    user = authenticate(payload.token);
   } catch (err) {
     return jsonResponse({ ok: false, authError: true, error: err.message });
   }
-  if (!role) return jsonResponse({ ok: false, authError: true, error: 'PIN ไม่ถูกต้อง' });
-  if (role !== 'admin' && !TEAM_ACTIONS.includes(action)) {
-    return jsonResponse({ ok: false, authError: true, error: 'ต้องใช้ PIN ผู้ดูแลสำหรับคำสั่งนี้' });
+  if (!user) return jsonResponse({ ok: false, authError: true, error: 'ลิงก์ไม่ถูกต้องหรือถูกปิดสิทธิ์แล้ว' });
+  const role = user.role;
+  if (role !== 'owner' && !TEAM_ACTIONS.includes(action)) {
+    return jsonResponse({ ok: false, authError: true, error: 'คำสั่งนี้ทำได้เฉพาะภูม/เฟิร์น' });
   }
-  if (role === 'team' && action === 'updateClaim' && (!payload.updates || payload.updates.status !== 'delivered')) {
-    return jsonResponse({ ok: false, authError: true, error: 'ทีมขายบันทึกได้เฉพาะการส่งมอบของ' });
+  if (role !== 'owner' && action === 'updateClaim' && (!payload.updates || payload.updates.status !== 'delivered')) {
+    return jsonResponse({ ok: false, authError: true, error: 'บันทึกได้เฉพาะการส่งมอบของ (อนุมัติ/ปฏิเสธ ทำได้เฉพาะภูม/เฟิร์น)' });
   }
 
   // ---- คำสั่งอ่าน (ไม่ต้องล็อก) ----
   if (READ_ACTIONS.includes(action)) {
     try {
-      if (action === 'login') return jsonResponse({ ok: true, role: role });
       const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
       setupSheets();
-      if (action === 'getAll') return jsonResponse(buildAllData(ss, role));
+      if (action === 'login') {
+        logAccess(ss, user);
+        return jsonResponse({ ok: true, role: role, user: { name: user.name, email: user.email, role: role, territories: user.territories } });
+      }
+      if (action === 'getAll') return jsonResponse(buildAllData(ss, user));
       return jsonResponse(fetchSalesRawRows(Number(payload.startMonth || 10)));
     } catch (err) {
       return jsonResponse({ ok: false, error: err.toString() });
@@ -303,6 +360,22 @@ function doPost(e) {
   try {
     const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     setupSheets();
+
+    // dsr ทำรายการได้เฉพาะร้านในเขตตัวเอง
+    if (role === 'dsr') {
+      const own = customerIdsForTerritories(ss, user.territories);
+      let custId = '';
+      if (action === 'addEnrollment') custId = (payload.enrollment || {}).customerId;
+      else if (action === 'createClaim') custId = (payload.claim || {}).customerId;
+      else if (action === 'updateEnrollment' || action === 'removeEnrollment') {
+        custId = (readEnrollments(ss).find(x => x.id === String(payload.id)) || {}).customerId;
+      } else if (action === 'updateClaim') {
+        custId = (readClaims(ss).find(x => x.id === String(payload.id)) || {}).customerId;
+      }
+      if (!own[String(custId || '')]) {
+        return jsonResponse({ ok: false, authError: true, error: 'ร้านนี้ไม่อยู่ในเขตของคุณ' });
+      }
+    }
 
     // ---- ร้านสะสม (DSR เลือกเอง ไม่ต้องอนุมัติ) ----
     if (action === 'addEnrollment') {
@@ -325,7 +398,7 @@ function doPost(e) {
         targetAmount: Number(en.targetAmount || 0),
         status: 'active',
         enrolledAt: now,
-        enrolledBy: en.enrolledBy || role,
+        enrolledBy: user.name || user.email,
         updatedAt: now
       };
       appendObjectToSheet(sheet, SHEET_HEADERS.Enrollments, row);
@@ -342,16 +415,6 @@ function doPost(e) {
     if (action === 'removeEnrollment') {
       const ok = updateRowById(ss.getSheetByName('Enrollments'), SHEET_HEADERS.Enrollments, payload.id, { status: 'removed', updatedAt: new Date().toISOString() });
       return jsonResponse({ ok: ok });
-    }
-
-    // ---- เปลี่ยน PIN (ผู้ดูแลเท่านั้น) ----
-    if (action === 'changePins') {
-      const props = PropertiesService.getScriptProperties();
-      const newAdmin = String(payload.adminPin || props.getProperty('ADMIN_PIN')).trim();
-      const newTeam = String(payload.teamPin || props.getProperty('TEAM_PIN')).trim();
-      validateNewPins(newAdmin, newTeam);
-      props.setProperties({ ADMIN_PIN: newAdmin, TEAM_PIN: newTeam });
-      return jsonResponse({ ok: true });
     }
 
     if (action === 'addCustomer') {
@@ -405,7 +468,7 @@ function doPost(e) {
       if (current.status !== 'pending') {
         return jsonResponse({ ok: false, error: 'ใบเบิกนี้ไม่ได้อยู่ในสถานะรออนุมัติ (' + current.status + ')' });
       }
-      const updates = Object.assign({}, payload.updates, { status: 'approved_delivery' });
+      const updates = Object.assign({}, payload.updates, { status: 'approved_delivery', approvedBy: user.name || user.email });
       updateRowById(claimsSheet, SHEET_HEADERS.Claims, payload.id, updates);
 
       const spend = Object.assign({}, payload.spendEntry, {

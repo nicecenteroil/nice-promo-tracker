@@ -29,7 +29,7 @@ const roleSelect = document.getElementById('role-select');
 document.addEventListener('DOMContentLoaded', async () => {
   db.initDB();
   db.onSyncStatusChange(updateCloudStatusUI);
-  db.onAuthError(msg => showLogin(msg || 'กรุณาใส่ PIN ใหม่'));
+  db.onAuthError(msg => showLogin(msg || 'ลิงก์หมดสิทธิ์ กรุณาเปิดจากลิงก์ที่ได้รับใหม่'));
   
   // Load User Theme Preference
   const savedTheme = localStorage.getItem('castrol_theme') || 'dark-theme';
@@ -37,7 +37,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   setupLoginListeners();
 
-  // ต้องใส่ PIN ก่อนทุกครั้งที่ยังไม่เคยเข้าสู่ระบบในเครื่องนี้
+  // เข้าใช้ด้วยลิงก์รายคน (?k=token): เปิดลิงก์ครั้งแรก เครื่องจะจำไว้ ครั้งต่อไปเปิดเว็บได้เลย
+  const freshToken = db.captureTokenFromUrl();
+  if (freshToken || (db.getToken() && !db.getAuthRole())) {
+    const res = await db.login();
+    if (!res.ok) {
+      showLogin(res.error);
+      return;
+    }
+  }
   if (!db.getAuthRole()) {
     showLogin('');
     return;
@@ -45,16 +53,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   await startApp();
 });
 
-// เริ่มแอปหลังเข้าสู่ระบบแล้ว (admin = ภูม/เฟิร์น, team = ทีมขายของเขตที่เลือก)
+// เริ่มแอปหลังเข้าสู่ระบบแล้ว
+//   owner = ภูม/เฟิร์น (โหมดผู้ดูแล), sup = ดู/เบิกได้ทุกเขต, dsr = เฉพาะเขตตัวเอง
 let appStarted = false;
 async function startApp() {
-  const authRole = db.getAuthRole();
-  currentRole = localStorage.getItem('castrol_active_role') || (authRole === 'admin' ? 'admin' : '');
-  if (authRole !== 'admin' && (!currentRole || currentRole === 'admin')) {
-    // ทีมขายยังไม่ได้เลือกเขต -> ดึงรายชื่อเขตก่อน แล้วให้เลือก
-    await db.syncFromCloud();
-    showTerritoryPicker();
-    return;
+  const stored = localStorage.getItem('castrol_active_role') || '';
+  if (db.isOwner()) {
+    currentRole = stored || 'admin';
+  } else {
+    const user = db.getAuthUser();
+    const allowed = db.getAuthRole() === 'dsr' ? (user?.territories || []) : null;
+    currentRole = stored && stored !== 'admin' && (!allowed || allowed.includes(stored)) ? stored : (allowed?.[0] || '');
   }
   hideLogin();
   populateRoleSelect();
@@ -99,75 +108,37 @@ function showLogin(message) {
   const overlay = document.getElementById('login-overlay');
   if (!overlay) return;
   overlay.classList.add('active');
-  document.getElementById('login-pin-form').style.display = 'flex';
-  document.getElementById('login-territory-form').style.display = 'none';
   document.getElementById('login-error').innerText = message || '';
-  const urlInput = document.getElementById('login-gas-url-input');
-  if (urlInput) urlInput.value = db.getGasUrl();
-  if (!db.getGasUrl()) document.getElementById('login-url-box').style.display = 'block';
-  setTimeout(() => document.getElementById('login-pin-input')?.focus(), 50);
 }
 
 function hideLogin() {
   document.getElementById('login-overlay')?.classList.remove('active');
 }
 
-function showTerritoryPicker() {
-  const overlay = document.getElementById('login-overlay');
-  overlay.classList.add('active');
-  document.getElementById('login-pin-form').style.display = 'none';
-  document.getElementById('login-territory-form').style.display = 'flex';
-  const sel = document.getElementById('login-territory-select');
-  const dsrs = db.getDSRs();
-  sel.innerHTML = dsrs.length
-    ? dsrs.map(d => `<option value="${escapeAttr(d.id)}">${escapeHtml(d.name)}</option>`).join('')
-    : '<option value="">ยังไม่มีรายชื่อเขต (ให้ผู้ดูแลกดคำนวณโปรก่อน)</option>';
-}
-
 function setupLoginListeners() {
-  document.getElementById('login-pin-form')?.addEventListener('submit', async (e) => {
+  // วางลิงก์ที่ได้รับ (กรณีเปิดจากแอปที่ตัด ?k= ทิ้ง)
+  document.getElementById('login-link-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const btn = document.getElementById('login-pin-btn');
     const errEl = document.getElementById('login-error');
-    const pin = document.getElementById('login-pin-input').value;
-    btn.disabled = true;
+    const input = document.getElementById('login-link-input');
+    if (!db.setTokenManually(input.value)) {
+      errEl.innerText = 'วางลิงก์ที่ได้รับก่อน';
+      return;
+    }
+    input.value = '';
     errEl.innerText = 'กำลังตรวจสอบ...';
-    const res = await db.login(pin);
-    btn.disabled = false;
-    document.getElementById('login-pin-input').value = '';
+    const res = await db.login();
     if (!res.ok) {
       errEl.innerText = res.error;
       return;
     }
     errEl.innerText = '';
-    if (res.role === 'admin') {
-      localStorage.setItem('castrol_active_role', 'admin');
-    } else if (localStorage.getItem('castrol_active_role') === 'admin') {
-      localStorage.removeItem('castrol_active_role');
-    }
+    localStorage.removeItem('castrol_active_role');
     await startApp();
-  });
-
-  document.getElementById('login-territory-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const val = document.getElementById('login-territory-select').value;
-    if (!val) return;
-    localStorage.setItem('castrol_active_role', val);
-    await startApp();
-  });
-
-  document.getElementById('login-toggle-url')?.addEventListener('click', () => {
-    const box = document.getElementById('login-url-box');
-    box.style.display = box.style.display === 'none' ? 'block' : 'none';
-  });
-
-  document.getElementById('login-save-url-btn')?.addEventListener('click', () => {
-    db.setGasUrl(document.getElementById('login-gas-url-input').value);
-    document.getElementById('login-error').innerText = db.getGasUrl() ? 'บันทึก URL แล้ว ใส่ PIN เพื่อเข้าใช้งาน' : 'ลบ URL แล้ว';
   });
 
   document.getElementById('logout-btn')?.addEventListener('click', () => {
-    if (!confirm('ออกจากระบบในเครื่องนี้?')) return;
+    if (!confirm('ออกจากระบบในเครื่องนี้? ครั้งต่อไปต้องเปิดจากลิงก์ที่ได้รับอีกครั้ง')) return;
     db.logout();
     localStorage.removeItem('castrol_active_role');
     location.reload();
@@ -447,27 +418,6 @@ window.removeEnrollmentFromUI = function(id, name) {
   renderMyShops();
 };
 
-async function handleChangePins() {
-  const adminPin = document.getElementById('new-admin-pin-input').value.trim();
-  const teamPin = document.getElementById('new-team-pin-input').value.trim();
-  if (!adminPin && !teamPin) {
-    showToast('ยังไม่ได้ใส่ PIN', 'ใส่ PIN ใหม่อย่างน้อย 1 ช่อง', 'error');
-    return;
-  }
-  if ((adminPin && !/^\d{4,8}$/.test(adminPin)) || (teamPin && !/^\d{4,8}$/.test(teamPin))) {
-    showToast('PIN ไม่ถูกรูปแบบ', 'PIN ต้องเป็นตัวเลข 4–8 หลัก', 'error');
-    return;
-  }
-  const res = await db.changePins(adminPin, teamPin);
-  if (res.ok) {
-    document.getElementById('new-admin-pin-input').value = '';
-    document.getElementById('new-team-pin-input').value = '';
-    showToast('เปลี่ยน PIN แล้ว', teamPin ? 'แจ้ง PIN ใหม่ให้ทีมขายด้วย' : 'บันทึกเรียบร้อย', 'success');
-  } else {
-    showToast('เปลี่ยน PIN ไม่สำเร็จ', res.error || '', 'error');
-  }
-}
-
 // ใส่จำนวนร้านในตัวเลือก ทุกร้าน / GO DEEP / ร้านปกติ
 function updateProgramFilterCounts(selectEl, custs) {
   if (!selectEl) return;
@@ -490,18 +440,20 @@ function populateRoleSelect() {
   if (!roleSelect) return;
   const dsrs = db.getDSRs();
   if (currentRole !== 'admin' && dsrs.length > 0 && !dsrs.some(d => String(d.id) === currentRole)) {
-    currentRole = db.getAuthRole() === 'admin' ? 'admin' : String(dsrs[0].id);
+    currentRole = db.isOwner() ? 'admin' : String(dsrs[0].id);
     localStorage.setItem('castrol_active_role', currentRole);
   }
-  if (currentRole === 'admin' && db.getAuthRole() !== 'admin') {
+  if (currentRole === 'admin' && !db.isOwner()) {
     currentRole = dsrs.length ? String(dsrs[0].id) : '';
   }
-  const isAdminAuth = db.getAuthRole() === 'admin';
+  const isAdminAuth = db.isOwner();
   roleSelect.innerHTML = (isAdminAuth ? '<option value="admin">ผู้ดูแลระบบ (Admin)</option>' : '') +
     dsrs.map(d => `<option value="${String(d.id).replace(/"/g, '&quot;')}">${isAdminAuth ? 'ดูแบบเซลล์: ' : ''}${d.name}</option>`).join('');
   const roleLabel = document.querySelector('label[for="role-select"]');
   if (roleLabel) roleLabel.innerHTML = `<i data-lucide="${isAdminAuth ? 'shield' : 'map-pin'}"></i> ${isAdminAuth ? 'สิทธิ์ผู้ใช้งาน:' : 'เขตของฉัน:'}`;
   roleSelect.value = currentRole;
+  // dsr มีเขตเดียว ไม่ต้องให้เลือก
+  roleSelect.disabled = !isAdminAuth && dsrs.length <= 1;
 }
 
 function refreshAllActiveViews() {
@@ -532,7 +484,7 @@ function applyRolePermissions(role) {
   const dashToApprovalBtn = document.getElementById('dashboard-to-approval-btn');
 
   // ทีมขายเข้าได้แค่มุมมองเซลล์ (Apps Script ตรวจสิทธิ์ซ้ำอีกชั้น)
-  if (db.getAuthRole() !== 'admin' && role === 'admin') {
+  if (!db.isOwner() && role === 'admin') {
     role = db.getDSRs()[0]?.id || '';
     currentRole = role;
   }
@@ -545,9 +497,13 @@ function applyRolePermissions(role) {
     const dsrs = db.getDSRs();
     const dsrObj = dsrs.find(d => d.id === role);
     
-    if (userAvatarChar) userAvatarChar.innerText = dsrObj ? dsrObj.name[0] : 'ส';
-    if (userDisplayName) userDisplayName.innerText = dsrObj ? dsrObj.name : 'พนักงานขาย DSR';
-    if (userDisplayRole) userDisplayRole.innerText = 'พนักงานขาย / เซลล์ DSR';
+    const authUser = db.getAuthUser();
+    const personName = authUser?.name || (dsrObj ? dsrObj.name : 'พนักงานขาย DSR');
+    if (userAvatarChar) userAvatarChar.innerText = personName[0] || 'ส';
+    if (userDisplayName) userDisplayName.innerText = personName;
+    if (userDisplayRole) userDisplayRole.innerText = db.isOwner()
+      ? `ดูแบบเซลล์: ${dsrObj ? dsrObj.name : role}`
+      : (db.getAuthRole() === 'sup' ? 'SUP / ดูได้ทุกเขต' : 'พนักงานขาย / เซลล์ DSR');
 
     if (navDashboard) navDashboard.style.display = 'none';
     if (navDsrs) navDsrs.style.display = 'none';
@@ -558,8 +514,9 @@ function applyRolePermissions(role) {
     // เซลล์เห็นเฉพาะหน้าร้านสะสมของเขตตัวเอง
     switchTab('my-shops');
   } else {
-    if (userAvatarChar) userAvatarChar.innerText = 'ภ';
-    if (userDisplayName) userDisplayName.innerText = 'คุณภูมิ';
+    const ownerName = db.getAuthUser()?.name || 'ผู้ดูแล';
+    if (userAvatarChar) userAvatarChar.innerText = ownerName[0] || 'ภ';
+    if (userDisplayName) userDisplayName.innerText = ownerName;
     if (userDisplayRole) userDisplayRole.innerText = 'ผู้ดูแลระบบ / แอดมิน';
 
     if (navDashboard) navDashboard.style.display = 'flex';
@@ -608,7 +565,7 @@ function setupEventListeners() {
     roleSelect.addEventListener('change', (e) => {
       applyRolePermissions(e.target.value);
       const label = e.target.value === 'admin' ? 'แอดมิน' : (db.getDSRs().find(d => String(d.id) === e.target.value)?.name || e.target.value);
-      showToast(db.getAuthRole() === 'admin' ? 'สลับมุมมอง' : 'เปลี่ยนเขต', `ตอนนี้แสดงข้อมูล: ${label}`, 'info');
+      showToast(db.isOwner() ? 'สลับมุมมอง' : 'เปลี่ยนเขต', `ตอนนี้แสดงข้อมูล: ${label}`, 'info');
     });
   }
 
@@ -642,7 +599,6 @@ function setupEventListeners() {
   document.getElementById('my-shops-search-input')?.addEventListener('input', renderMyShops);
   document.getElementById('enroll-search-input')?.addEventListener('input', renderEnrollSearch);
   document.getElementById('enroll-form')?.addEventListener('submit', handleEnrollSubmit);
-  document.getElementById('btn-change-pins')?.addEventListener('click', handleChangePins);
   document.getElementById('hide-zero-budget-checkbox').addEventListener('change', renderCustomers);
 
   // DSR Overview Search

@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="dark-theme">
-  <!-- LOGIN OVERLAY (PIN 2 ระดับ: ภูม/เฟิร์น = ดูทั้งหมด, ทีมขาย = ร้านสะสมของเขตตัวเอง) -->
+  <!-- LOGIN OVERLAY (ลิงก์รายคน ?k=token จากชีต Tokens: owner = ดูทั้งหมด, sup = ทุกเขต, dsr = เขตตัวเอง) -->
   <div id="login-overlay" class="login-overlay">
     <div class="login-card">
       <div class="login-brand">
@@ -22,25 +22,13 @@
         <div class="text-muted" style="font-size:13px; font-weight:500;">Nice Center Oil</div>
       </div>
 
-      <!-- Step 1: PIN -->
-      <form id="login-pin-form" class="login-step">
-        <label for="login-pin-input">ใส่ PIN เพื่อเข้าใช้งาน</label>
-        <input type="password" id="login-pin-input" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="••••" required>
-        <button type="submit" class="btn btn-primary" id="login-pin-btn" style="width:100%;">เข้าสู่ระบบ</button>
+      <!-- เข้าใช้ด้วยลิงก์รายคน -->
+      <form id="login-link-form" class="login-step">
+        <p style="text-align:center; margin:0 0 6px;">กรุณาเปิดเว็บจาก<b>ลิงก์ส่วนตัว</b>ที่ได้รับ<br><span class="text-muted text-xs">เปิดครั้งแรกครั้งเดียว เครื่องจะจำไว้ให้</span></p>
+        <label for="login-link-input" class="text-sm">หรือวางลิงก์ที่ได้รับตรงนี้</label>
+        <input type="text" id="login-link-input" placeholder="https://promo-tracker.nicecenter.co.th/?k=..." autocomplete="off">
+        <button type="submit" class="btn btn-primary" style="width:100%;">เข้าใช้งาน</button>
         <p class="login-error" id="login-error"></p>
-        <button type="button" class="login-link" id="login-toggle-url">ตั้งค่าการเชื่อมต่อ</button>
-        <div id="login-url-box" style="display:none;">
-          <input type="url" id="login-gas-url-input" placeholder="https://script.google.com/macros/s/xxxx/exec">
-          <button type="button" class="btn btn-secondary btn-sm" id="login-save-url-btn" style="width:100%; margin-top:6px;">บันทึก URL</button>
-        </div>
-      </form>
-
-      <!-- Step 2: เลือกเขต (ทีมขาย) -->
-      <form id="login-territory-form" class="login-step" style="display:none;">
-        <label for="login-territory-select">เลือกเขตของคุณ</label>
-        <select id="login-territory-select" required></select>
-        <button type="submit" class="btn btn-primary" style="width:100%;">เข้าหน้าร้านสะสมของฉัน</button>
-        <p class="text-muted text-xs" style="margin-top:8px;">เครื่องนี้จะจำเขตไว้ เปลี่ยนเขตได้ที่เมนูด้านซ้าย</p>
       </form>
     </div>
   </div>
@@ -898,19 +886,16 @@
 
             <div class="panel">
               <div class="panel-header">
-                <h2><i data-lucide="key-round"></i> เปลี่ยน PIN</h2>
+                <h2><i data-lucide="link"></i> ลิงก์เข้าใช้งานรายคน</h2>
               </div>
               <div class="panel-body block-flow">
-                <p class="text-muted text-sm">PIN เป็นตัวเลข 4–8 หลัก เก็บใน Apps Script (ไม่อยู่ในชีต) เว้นช่องที่ไม่ต้องการเปลี่ยนไว้ได้ หลังเปลี่ยน PIN ทีมขาย ทุกเครื่องของทีมต้องใส่ PIN ใหม่</p>
-                <div class="form-group">
-                  <label for="new-admin-pin-input">PIN ภูม/เฟิร์น (ดูข้อมูลทั้งหมด)</label>
-                  <input type="password" id="new-admin-pin-input" inputmode="numeric" maxlength="8" placeholder="เว้นว่าง = ไม่เปลี่ยน">
-                </div>
-                <div class="form-group">
-                  <label for="new-team-pin-input">PIN ทีมขาย (ใช้ร่วมกันทุกคน)</label>
-                  <input type="password" id="new-team-pin-input" inputmode="numeric" maxlength="8" placeholder="เว้นว่าง = ไม่เปลี่ยน">
-                </div>
-                <button class="btn btn-primary btn-icon-label" id="btn-change-pins"><i data-lucide="save"></i> บันทึก PIN ใหม่</button>
+                <p class="text-muted text-sm">ใช้ชีต <code>Tokens</code> ในไฟล์ DSR Dashboard (MASTER) ตัวเดียวกับ com.nicecenter.co.th ส่งลิงก์ <code>https://promo-tracker.nicecenter.co.th/?k=&lt;token&gt;</code> ให้แต่ละคน</p>
+                <ul class="text-sm" style="margin: 6px 0 0 18px;">
+                  <li><b>owner</b> (ภูม/เฟิร์น): เห็นทุกอย่าง อนุมัติ ปิดงวด คำนวณโปร</li>
+                  <li><b>sup / admin</b>: ดูและเบิกได้ทุกเขต สลับเขตได้ (อนุมัติไม่ได้)</li>
+                  <li><b>dsr</b>: เฉพาะเขตตัวเอง (เขต = ข้อความก่อน ":" ในคอลัมน์ ชื่อ)</li>
+                </ul>
+                <p class="text-muted text-sm" style="margin-top:6px;">ปิดสิทธิ์รายคน: ตั้ง <code>active</code> = FALSE ในชีต Tokens (มีผลภายใน 5 นาที)</p>
               </div>
             </div>
 
