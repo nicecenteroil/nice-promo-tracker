@@ -29,16 +29,40 @@ const roleSelect = document.getElementById('role-select');
 document.addEventListener('DOMContentLoaded', async () => {
   db.initDB();
   db.onSyncStatusChange(updateCloudStatusUI);
+  db.onAuthError(msg => showLogin(msg || 'กรุณาใส่ PIN ใหม่'));
   
   // Load User Theme Preference
   const savedTheme = localStorage.getItem('castrol_theme') || 'dark-theme';
   document.body.className = savedTheme;
 
-  // Load User Role Preference
-  currentRole = localStorage.getItem('castrol_active_role') || 'admin';
+  setupLoginListeners();
+
+  // ต้องใส่ PIN ก่อนทุกครั้งที่ยังไม่เคยเข้าสู่ระบบในเครื่องนี้
+  if (!db.getAuthRole()) {
+    showLogin('');
+    return;
+  }
+  await startApp();
+});
+
+// เริ่มแอปหลังเข้าสู่ระบบแล้ว (admin = ภูม/เฟิร์น, team = ทีมขายของเขตที่เลือก)
+let appStarted = false;
+async function startApp() {
+  const authRole = db.getAuthRole();
+  currentRole = localStorage.getItem('castrol_active_role') || (authRole === 'admin' ? 'admin' : '');
+  if (authRole !== 'admin' && (!currentRole || currentRole === 'admin')) {
+    // ทีมขายยังไม่ได้เลือกเขต -> ดึงรายชื่อเขตก่อน แล้วให้เลือก
+    await db.syncFromCloud();
+    showTerritoryPicker();
+    return;
+  }
+  hideLogin();
   populateRoleSelect();
-  
-  setupEventListeners();
+
+  if (!appStarted) {
+    setupEventListeners();
+    appStarted = true;
+  }
   applyRolePermissions(currentRole);
   updateApprovalBadgeCount();
   switchTab(currentTab);
@@ -59,12 +83,104 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (db.getGasUrl()) {
     const res = await db.syncFromCloud();
     if (res.ok) {
+      populateRoleSelect();
+      applyRolePermissions(currentRole);
       refreshAllActiveViews();
     }
   } else {
     updateCloudStatusUI('offline', 'โหมดออฟไลน์ (Local Cache)');
   }
-});
+}
+
+// ==========================================
+// LOGIN (PIN) & เลือกเขต
+// ==========================================
+function showLogin(message) {
+  const overlay = document.getElementById('login-overlay');
+  if (!overlay) return;
+  overlay.classList.add('active');
+  document.getElementById('login-pin-form').style.display = 'flex';
+  document.getElementById('login-territory-form').style.display = 'none';
+  document.getElementById('login-error').innerText = message || '';
+  const urlInput = document.getElementById('login-gas-url-input');
+  if (urlInput) urlInput.value = db.getGasUrl();
+  if (!db.getGasUrl()) document.getElementById('login-url-box').style.display = 'block';
+  setTimeout(() => document.getElementById('login-pin-input')?.focus(), 50);
+}
+
+function hideLogin() {
+  document.getElementById('login-overlay')?.classList.remove('active');
+}
+
+function showTerritoryPicker() {
+  const overlay = document.getElementById('login-overlay');
+  overlay.classList.add('active');
+  document.getElementById('login-pin-form').style.display = 'none';
+  document.getElementById('login-territory-form').style.display = 'flex';
+  const sel = document.getElementById('login-territory-select');
+  const dsrs = db.getDSRs();
+  sel.innerHTML = dsrs.length
+    ? dsrs.map(d => `<option value="${escapeAttr(d.id)}">${escapeHtml(d.name)}</option>`).join('')
+    : '<option value="">ยังไม่มีรายชื่อเขต (ให้ผู้ดูแลกดคำนวณโปรก่อน)</option>';
+}
+
+function setupLoginListeners() {
+  document.getElementById('login-pin-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('login-pin-btn');
+    const errEl = document.getElementById('login-error');
+    const pin = document.getElementById('login-pin-input').value;
+    btn.disabled = true;
+    errEl.innerText = 'กำลังตรวจสอบ...';
+    const res = await db.login(pin);
+    btn.disabled = false;
+    document.getElementById('login-pin-input').value = '';
+    if (!res.ok) {
+      errEl.innerText = res.error;
+      return;
+    }
+    errEl.innerText = '';
+    if (res.role === 'admin') {
+      localStorage.setItem('castrol_active_role', 'admin');
+    } else if (localStorage.getItem('castrol_active_role') === 'admin') {
+      localStorage.removeItem('castrol_active_role');
+    }
+    await startApp();
+  });
+
+  document.getElementById('login-territory-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = document.getElementById('login-territory-select').value;
+    if (!val) return;
+    localStorage.setItem('castrol_active_role', val);
+    await startApp();
+  });
+
+  document.getElementById('login-toggle-url')?.addEventListener('click', () => {
+    const box = document.getElementById('login-url-box');
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  });
+
+  document.getElementById('login-save-url-btn')?.addEventListener('click', () => {
+    db.setGasUrl(document.getElementById('login-gas-url-input').value);
+    document.getElementById('login-error').innerText = db.getGasUrl() ? 'บันทึก URL แล้ว ใส่ PIN เพื่อเข้าใช้งาน' : 'ลบ URL แล้ว';
+  });
+
+  document.getElementById('logout-btn')?.addEventListener('click', () => {
+    if (!confirm('ออกจากระบบในเครื่องนี้?')) return;
+    db.logout();
+    localStorage.removeItem('castrol_active_role');
+    location.reload();
+  });
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function escapeAttr(str) {
+  return escapeHtml(str);
+}
 
 function updateCloudStatusUI(state, message) {
   const dotEl = document.getElementById('cloud-status-dot');
@@ -146,6 +262,212 @@ function renderSalesSummary(customerId) {
     </table>`;
 }
 
+// ==========================================
+// ร้านสะสมของฉัน (ทีมขาย) — เลือกร้านที่จะใช้เงินสะสมซื้อของให้ลูกค้า
+// การเลือกร้านไม่มีผลต่อการคำนวณเงินสะสม (คำนวณให้ทุกร้านอยู่แล้ว) มีผลแค่การแสดงผลและปุ่มเบิก
+// ==========================================
+function enrollBadge(c) {
+  const en = db.getActiveEnrollment(c.id);
+  if (!en) return '';
+  const who = db.getDSRs().find(d => String(d.id) === String(en.dsrId))?.name || en.dsrId || '';
+  const wish = en.wishItem ? ` • ${escapeHtml(en.wishItem)}${en.targetAmount ? ` ${Number(en.targetAmount).toLocaleString('th-TH')} ฿` : ''}` : '';
+  return ` <span class="status-tag approved" title="เลือกสะสมโดย ${escapeAttr(who)}" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">สะสม${wish}</span>`;
+}
+
+function renderMyShops() {
+  const listEl = document.getElementById('my-shops-list');
+  const summaryEl = document.getElementById('my-shops-summary');
+  if (!listEl) return;
+  const q = (document.getElementById('my-shops-search-input')?.value || '').trim().toLowerCase();
+  const customers = new Map(db.getCustomers().map(c => [String(c.id), c]));
+  const mine = db.getEnrollments()
+    .map(en => ({ en, c: customers.get(String(en.customerId)) }))
+    .filter(x => x.c && String(x.c.dsrId) === String(currentRole))
+    .filter(x => !q || x.c.name.toLowerCase().includes(q) || String(x.c.id).toLowerCase().includes(q));
+
+  let totalBalance = 0;
+  let totalPending = 0;
+  const cards = mine.map(({ en, c }) => {
+    const st = db.getCustomerStats(c.id);
+    totalBalance += st.remaining;
+    totalPending += st.pendingClaim;
+    const target = Number(en.targetAmount || 0);
+    const pct = target > 0 ? Math.max(0, Math.min(100, Math.round(st.availableToClaim / target * 100))) : 0;
+    const balClass = st.availableToClaim < 0 ? 'text-danger' : 'text-primary';
+    return `
+      <div class="shop-card">
+        <div class="flex-between" style="gap:8px;">
+          <div>
+            <div class="shop-name">${escapeHtml(c.name)}</div>
+            <div class="text-muted text-xs">${escapeHtml(c.id)} • ${escapeHtml(c.province || '')}${goDeepBadge(c)}</div>
+          </div>
+          <button class="btn btn-sm btn-secondary" title="แก้ของที่อยากได้" onclick="openEnrollModal('${escapeAttr(en.id)}')"><i data-lucide="pencil" style="width:12px;height:12px;"></i></button>
+        </div>
+        <div>
+          <span class="text-muted text-xs">ยอดที่ยังเบิกได้</span>
+          <div class="shop-balance ${balClass}">${st.availableToClaim.toLocaleString('th-TH')} ฿</div>
+          ${st.pendingClaim ? `<div class="text-warning text-xs">รออนุมัติ ${st.pendingClaim.toLocaleString('th-TH')} ฿</div>` : ''}
+          ${st.projected ? `<div class="text-muted text-xs">คาดการณ์ Q4 (ยังเบิกไม่ได้) ${st.projected.toLocaleString('th-TH')} ฿</div>` : ''}
+        </div>
+        ${en.wishItem || target ? `
+          <div class="wish">🎯 ${escapeHtml(en.wishItem || 'เป้าหมาย')}${target ? ` • ${target.toLocaleString('th-TH')} ฿ (${pct}%)` : ''}</div>
+          ${target ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}` : ''}
+        <div class="card-actions">
+          <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${escapeAttr(c.id)}')">
+            <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
+          </button>
+          <button class="btn btn-sm btn-secondary" onclick="openLedger('${escapeAttr(c.id)}')">
+            <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
+          </button>
+          <button class="btn btn-sm btn-secondary" onclick="removeEnrollmentFromUI('${escapeAttr(en.id)}', '${escapeAttr(c.name)}')">
+            <i data-lucide="x" style="width:12px;height:12px;"></i> เอาออก
+          </button>
+        </div>
+      </div>`;
+  });
+
+  listEl.innerHTML = cards.length
+    ? cards.join('')
+    : `<div class="empty-my-shops">${q ? 'ไม่พบร้านที่ค้นหา' : 'ยังไม่มีร้านสะสม<br>กด <b>เพิ่มร้านสะสม</b> แล้วพิมพ์รหัสหรือชื่อร้านในเขตของคุณ'}</div>`;
+
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="summary-chip"><span class="lbl">ร้านสะสม</span><span class="val">${mine.length} ร้าน</span></div>
+      <div class="summary-chip"><span class="lbl">ยอดคงเหลือรวม</span><span class="val">${Math.round(totalBalance).toLocaleString('th-TH')} ฿</span></div>
+      <div class="summary-chip"><span class="lbl">รออนุมัติ</span><span class="val text-warning">${Math.round(totalPending).toLocaleString('th-TH')} ฿</span></div>`;
+  }
+
+  // ของที่อนุมัติแล้ว รอส่งมอบ (เขตนี้)
+  const pendingEl = document.getElementById('my-shops-pending-deliveries');
+  if (pendingEl) {
+    const pend = db.getTransactions().filter(t => t.type === 'claim' && t.status === 'approved_delivery' &&
+      String(customers.get(String(t.customerId))?.dsrId) === String(currentRole));
+    pendingEl.innerHTML = pend.length
+      ? pend.map(t => `
+          <div class="flex-between" style="padding:8px 0; border-bottom:1px solid var(--border-color); gap:8px;">
+            <div><strong>${escapeHtml(customers.get(String(t.customerId))?.name || t.customerId)}</strong><br>
+              <span class="text-muted text-xs">${escapeHtml(t.description || '')} • ${Number(t.promoVal || 0).toLocaleString('th-TH')} ฿</span></div>
+            <button class="btn btn-sm btn-success" onclick="openDeliveryModal('${escapeAttr(t.id)}')"><i data-lucide="camera" style="width:12px;height:12px;"></i> ส่งมอบแล้ว</button>
+          </div>`).join('')
+      : '<p class="text-muted text-sm">ไม่มีของรอส่งมอบ</p>';
+  }
+
+  if (window.lucide) window.lucide.createIcons();
+}
+
+window.openEnrollModal = function(editId) {
+  const form = document.getElementById('enroll-form');
+  form.reset();
+  document.getElementById('enroll-edit-id').value = editId || '';
+  document.getElementById('enroll-customer-id').value = '';
+  document.getElementById('enroll-search-results').innerHTML = '';
+  const info = document.getElementById('enroll-selected-info');
+  info.style.display = 'none';
+  const searchGroup = document.getElementById('enroll-search-group');
+  if (editId) {
+    const en = db.getEnrollments().find(e => e.id === editId);
+    if (!en) return;
+    document.getElementById('enroll-modal-title').innerText = 'แก้ไขร้านสะสม';
+    document.getElementById('enroll-modal-sub').innerText = 'แก้ของที่ลูกค้าอยากได้ และราคาโดยประมาณ';
+    searchGroup.style.display = 'none';
+    selectEnrollCustomer(en.customerId);
+    document.getElementById('enroll-wish-input').value = en.wishItem || '';
+    document.getElementById('enroll-target-input').value = en.targetAmount || '';
+  } else {
+    document.getElementById('enroll-modal-title').innerText = 'เพิ่มร้านสะสม';
+    document.getElementById('enroll-modal-sub').innerText = 'ค้นหาร้านในเขตของคุณ ด้วยรหัสหรือชื่อร้าน';
+    searchGroup.style.display = 'block';
+  }
+  openModal('enroll-modal');
+  if (!editId) setTimeout(() => document.getElementById('enroll-search-input')?.focus(), 50);
+};
+
+function renderEnrollSearch() {
+  const q = (document.getElementById('enroll-search-input')?.value || '').trim().toLowerCase();
+  const box = document.getElementById('enroll-search-results');
+  if (!q) {
+    box.innerHTML = '';
+    return;
+  }
+  const enrolled = new Set(db.getEnrollments().map(e => String(e.customerId)));
+  const results = db.getCustomers()
+    .filter(c => String(c.dsrId) === String(currentRole))
+    .filter(c => c.name.toLowerCase().includes(q) || String(c.id).toLowerCase().includes(q))
+    .slice(0, 15);
+  box.innerHTML = results.length
+    ? results.map(c => {
+        const st = db.getCustomerStats(c.id);
+        const already = enrolled.has(String(c.id));
+        return `<button type="button" class="enroll-result" ${already ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="selectEnrollCustomer('${escapeAttr(c.id)}')">
+          <span><strong>${escapeHtml(c.name)}</strong><br><span class="text-muted text-xs">${escapeHtml(c.id)} • ${escapeHtml(c.province || '')}${already ? ' • อยู่ในรายการแล้ว' : ''}</span></span>
+          <span class="${st.remaining < 0 ? 'text-danger' : 'text-primary'}" style="font-weight:700; white-space:nowrap;">${st.remaining.toLocaleString('th-TH')} ฿</span>
+        </button>`;
+      }).join('')
+    : '<p class="text-muted text-sm">ไม่พบร้านในเขตนี้</p>';
+}
+
+window.selectEnrollCustomer = function(customerId) {
+  const c = db.getCustomers().find(x => String(x.id) === String(customerId));
+  if (!c) return;
+  const st = db.getCustomerStats(c.id);
+  document.getElementById('enroll-customer-id').value = c.id;
+  document.getElementById('enroll-search-results').innerHTML = '';
+  const info = document.getElementById('enroll-selected-info');
+  info.style.display = 'block';
+  info.innerHTML = `<strong>${escapeHtml(c.name)}</strong> <span class="text-muted">(${escapeHtml(c.id)})</span><br>
+    ยอดคงเหลือตอนนี้ <strong class="${st.remaining < 0 ? 'text-danger' : 'text-primary'}">${st.remaining.toLocaleString('th-TH')} ฿</strong>${st.projected ? ` • คาดการณ์ Q4 ${st.projected.toLocaleString('th-TH')} ฿` : ''}`;
+};
+
+function handleEnrollSubmit(e) {
+  e.preventDefault();
+  const editId = document.getElementById('enroll-edit-id').value;
+  const customerId = document.getElementById('enroll-customer-id').value;
+  const wishItem = document.getElementById('enroll-wish-input').value.trim();
+  const targetAmount = Number(document.getElementById('enroll-target-input').value || 0);
+  if (!customerId) {
+    showToast('ยังไม่ได้เลือกร้าน', 'พิมพ์รหัสหรือชื่อร้าน แล้วกดเลือกจากรายการ', 'error');
+    return;
+  }
+  if (editId) {
+    db.updateEnrollment(editId, { wishItem, targetAmount });
+    showToast('บันทึกแล้ว', 'แก้ไขร้านสะสมเรียบร้อย', 'success');
+  } else {
+    const c = db.getCustomers().find(x => String(x.id) === String(customerId));
+    db.addEnrollment({ customerId, dsrId: c?.dsrId || currentRole, wishItem, targetAmount });
+    showToast('เพิ่มร้านสะสมแล้ว', c?.name || customerId, 'success');
+  }
+  closeModal('enroll-modal');
+  renderMyShops();
+}
+
+window.removeEnrollmentFromUI = function(id, name) {
+  if (!confirm(`เอา "${name}" ออกจากร้านสะสม?\n(ร้านไม่ได้ถูกลบ เงินสะสมยังคำนวณต่อ เพิ่มกลับได้ภายหลัง)`)) return;
+  db.removeEnrollment(id);
+  showToast('เอาออกแล้ว', name, 'info');
+  renderMyShops();
+};
+
+async function handleChangePins() {
+  const adminPin = document.getElementById('new-admin-pin-input').value.trim();
+  const teamPin = document.getElementById('new-team-pin-input').value.trim();
+  if (!adminPin && !teamPin) {
+    showToast('ยังไม่ได้ใส่ PIN', 'ใส่ PIN ใหม่อย่างน้อย 1 ช่อง', 'error');
+    return;
+  }
+  if ((adminPin && !/^\d{4,8}$/.test(adminPin)) || (teamPin && !/^\d{4,8}$/.test(teamPin))) {
+    showToast('PIN ไม่ถูกรูปแบบ', 'PIN ต้องเป็นตัวเลข 4–8 หลัก', 'error');
+    return;
+  }
+  const res = await db.changePins(adminPin, teamPin);
+  if (res.ok) {
+    document.getElementById('new-admin-pin-input').value = '';
+    document.getElementById('new-team-pin-input').value = '';
+    showToast('เปลี่ยน PIN แล้ว', teamPin ? 'แจ้ง PIN ใหม่ให้ทีมขายด้วย' : 'บันทึกเรียบร้อย', 'success');
+  } else {
+    showToast('เปลี่ยน PIN ไม่สำเร็จ', res.error || '', 'error');
+  }
+}
+
 // ใส่จำนวนร้านในตัวเลือก ทุกร้าน / GO DEEP / ร้านปกติ
 function updateProgramFilterCounts(selectEl, custs) {
   if (!selectEl) return;
@@ -167,17 +489,24 @@ function goDeepBadge(c) {
 function populateRoleSelect() {
   if (!roleSelect) return;
   const dsrs = db.getDSRs();
-  if (currentRole !== 'admin' && !dsrs.some(d => String(d.id) === currentRole)) {
-    currentRole = 'admin';
-    localStorage.setItem('castrol_active_role', 'admin');
+  if (currentRole !== 'admin' && dsrs.length > 0 && !dsrs.some(d => String(d.id) === currentRole)) {
+    currentRole = db.getAuthRole() === 'admin' ? 'admin' : String(dsrs[0].id);
+    localStorage.setItem('castrol_active_role', currentRole);
   }
-  roleSelect.innerHTML = '<option value="admin">ผู้ดูแลระบบ (Admin)</option>' +
-    dsrs.map(d => `<option value="${String(d.id).replace(/"/g, '&quot;')}">DSR ${d.name}</option>`).join('');
+  if (currentRole === 'admin' && db.getAuthRole() !== 'admin') {
+    currentRole = dsrs.length ? String(dsrs[0].id) : '';
+  }
+  const isAdminAuth = db.getAuthRole() === 'admin';
+  roleSelect.innerHTML = (isAdminAuth ? '<option value="admin">ผู้ดูแลระบบ (Admin)</option>' : '') +
+    dsrs.map(d => `<option value="${String(d.id).replace(/"/g, '&quot;')}">${isAdminAuth ? 'ดูแบบเซลล์: ' : ''}${d.name}</option>`).join('');
+  const roleLabel = document.querySelector('label[for="role-select"]');
+  if (roleLabel) roleLabel.innerHTML = `<i data-lucide="${isAdminAuth ? 'shield' : 'map-pin'}"></i> ${isAdminAuth ? 'สิทธิ์ผู้ใช้งาน:' : 'เขตของฉัน:'}`;
   roleSelect.value = currentRole;
 }
 
 function refreshAllActiveViews() {
   populateRoleSelect();
+  if (currentTab === 'my-shops') renderMyShops();
   updateApprovalBadgeCount();
   switchTab(currentTab);
 }
@@ -197,9 +526,20 @@ function applyRolePermissions(role) {
   const navDsrs = document.getElementById('nav-dsrs');
   const navApproval = document.getElementById('nav-approval');
   const navSettings = document.getElementById('nav-settings');
+  const navCustomers = document.getElementById('nav-customers');
+  const navPromoCalc = document.getElementById('nav-promo-calc');
+  const navMyShops = document.getElementById('nav-my-shops');
   const dashToApprovalBtn = document.getElementById('dashboard-to-approval-btn');
 
+  // ทีมขายเข้าได้แค่มุมมองเซลล์ (Apps Script ตรวจสิทธิ์ซ้ำอีกชั้น)
+  if (db.getAuthRole() !== 'admin' && role === 'admin') {
+    role = db.getDSRs()[0]?.id || '';
+    currentRole = role;
+  }
   const isDsr = role !== 'admin';
+  if (navMyShops) navMyShops.style.display = isDsr ? 'flex' : 'none';
+  if (navCustomers) navCustomers.style.display = isDsr ? 'none' : 'flex';
+  if (navPromoCalc) navPromoCalc.style.display = isDsr ? 'none' : 'flex';
   
   if (isDsr) {
     const dsrs = db.getDSRs();
@@ -215,8 +555,8 @@ function applyRolePermissions(role) {
     if (navSettings) navSettings.style.display = 'none';
     if (dashToApprovalBtn) dashToApprovalBtn.style.display = 'none';
 
-    // Force switch DSR to Customers tab
-    switchTab('customers');
+    // เซลล์เห็นเฉพาะหน้าร้านสะสมของเขตตัวเอง
+    switchTab('my-shops');
   } else {
     if (userAvatarChar) userAvatarChar.innerText = 'ภ';
     if (userDisplayName) userDisplayName.innerText = 'คุณภูมิ';
@@ -227,6 +567,7 @@ function applyRolePermissions(role) {
     if (navApproval) navApproval.style.display = 'flex';
     if (navSettings) navSettings.style.display = 'flex';
     if (dashToApprovalBtn) dashToApprovalBtn.style.display = 'inline-flex';
+    if (currentTab === 'my-shops') switchTab('dashboard');
   }
 }
 
@@ -266,7 +607,8 @@ function setupEventListeners() {
   if (roleSelect) {
     roleSelect.addEventListener('change', (e) => {
       applyRolePermissions(e.target.value);
-      showToast('สลับบทบาท', `เปลี่ยนบทบาทผู้ใช้งานเป็น ${e.target.value === 'admin' ? 'แอดมิน' : 'เซลล์ DSR'} แล้ว`, 'info');
+      const label = e.target.value === 'admin' ? 'แอดมิน' : (db.getDSRs().find(d => String(d.id) === e.target.value)?.name || e.target.value);
+      showToast(db.getAuthRole() === 'admin' ? 'สลับมุมมอง' : 'เปลี่ยนเขต', `ตอนนี้แสดงข้อมูล: ${label}`, 'info');
     });
   }
 
@@ -293,6 +635,14 @@ function setupEventListeners() {
   document.getElementById('filter-dsr')?.addEventListener('change', renderCustomers);
   document.getElementById('filter-budget')?.addEventListener('change', renderCustomers);
   document.getElementById('filter-program')?.addEventListener('change', renderCustomers);
+  document.getElementById('filter-enroll')?.addEventListener('change', renderCustomers);
+
+  // ร้านสะสมของฉัน (ทีมขาย)
+  document.getElementById('open-enroll-modal-btn')?.addEventListener('click', () => openEnrollModal());
+  document.getElementById('my-shops-search-input')?.addEventListener('input', renderMyShops);
+  document.getElementById('enroll-search-input')?.addEventListener('input', renderEnrollSearch);
+  document.getElementById('enroll-form')?.addEventListener('submit', handleEnrollSubmit);
+  document.getElementById('btn-change-pins')?.addEventListener('click', handleChangePins);
   document.getElementById('hide-zero-budget-checkbox').addEventListener('change', renderCustomers);
 
   // DSR Overview Search
@@ -561,8 +911,13 @@ window.switchTab = function(tabId) {
       pageSubtitleEl.innerText = 'ภาพรวมงบสะสมและการแลกเปลี่ยนของแถมคาสตรอล';
       renderDashboard();
       break;
+    case 'my-shops':
+      pageTitleEl.innerText = 'ร้านสะสมของฉัน';
+      pageSubtitleEl.innerText = 'ร้านที่เลือกใช้เงินสะสม (ค้างแถม) แลกซื้อของให้ลูกค้า';
+      renderMyShops();
+      break;
     case 'customers':
-      pageTitleEl.innerText = 'ข้อมูลร้านค้า & สมุดบัญชี';
+      pageTitleEl.innerText = 'ภาพรวมร้านค้า & สมุดบัญชี';
       pageSubtitleEl.innerText = 'จัดการประวัติงบสะสมรายร้านค้า (Customer Ledgers)';
       renderCustomers();
       renderPendingDeliveries();
@@ -724,6 +1079,8 @@ function renderCustomers() {
   const filterDsr = filterDsrEl ? filterDsrEl.value : '';
   const filterBudget = document.getElementById('filter-budget')?.value || '';
   const filterProgram = document.getElementById('filter-program')?.value || '';
+  const filterEnroll = document.getElementById('filter-enroll')?.value || '';
+  const enrolledSet = new Set(db.getEnrollments().map(e => String(e.customerId)));
   const hideZeroBudget = document.getElementById('hide-zero-budget-checkbox').checked;
   
   const customers = db.getCustomers();
@@ -755,6 +1112,8 @@ function renderCustomers() {
     if (filterProgram && (c.program || 'REGULAR') !== filterProgram) {
       return false;
     }
+    if (filterEnroll === 'enrolled' && !enrolledSet.has(String(c.id))) return false;
+    if (filterEnroll === 'not_enrolled' && enrolledSet.has(String(c.id))) return false;
 
     const dsrName = dsrs.find(d => d.id === c.dsrId)?.name || '';
     const stats = db.getCustomerStats(c.id);
@@ -830,7 +1189,7 @@ function renderCustomers() {
     // Check for pending deliveries
     const txns = db.getTransactions();
     const hasPendingDelivery = txns.some(t => t.customerId === c.id && t.type === 'claim' && t.status === 'approved_delivery');
-    const deliveryBadge = (hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">รอส่งมอบ</span>` : '') + goDeepBadge(c);
+    const deliveryBadge = (hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left: 4px;">รอส่งมอบ</span>` : '') + goDeepBadge(c) + enrollBadge(c);
 
     // Badge styling for customer segment
     let segmentBadge = '';
@@ -853,9 +1212,6 @@ function renderCustomers() {
       <td class="${remainingClass}" style="font-weight:700;">${Math.round(stats.remaining).toLocaleString('th-TH')} ฿</td>
       <td>
         <div class="action-btn-group">
-          <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${c.id}')">
-            <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
-          </button>
           <button class="btn btn-sm btn-secondary" onclick="openLedger('${c.id}')">
             <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
           </button>
@@ -2104,9 +2460,6 @@ function renderDsrDetails() {
           <td class="${remainingClass}" style="font-weight:700;">${Math.round(stats.remaining).toLocaleString('th-TH')} ฿</td>
           <td>
             <div class="action-btn-group">
-              <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${c.id}')">
-                <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
-              </button>
               <button class="btn btn-sm btn-secondary" onclick="openLedger('${c.id}')">
                 <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
               </button>

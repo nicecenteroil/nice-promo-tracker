@@ -18,6 +18,9 @@ const KEY_CLAIMS = 'castrol_promo_claims';
 const KEY_PERIODS = 'castrol_promo_periods';
 const KEY_PROMO_AUDIT = 'castrol_promo_audit';
 const KEY_SALES_SUMMARY = 'castrol_promo_sales_summary';
+const KEY_ENROLLMENTS = 'castrol_promo_enrollments';
+const KEY_AUTH_PIN = 'castrol_promo_pin';
+const KEY_AUTH_ROLE = 'castrol_promo_auth_role'; // 'admin' | 'team'
 const KEY_GAS_URL = 'castrol_promo_gas_url';
 const KEY_LAST_SYNC = 'castrol_promo_last_sync';
 const DB_VERSION = 'v4-ledger';
@@ -54,7 +57,73 @@ export const ENTRY_TYPE_LABELS = {
 };
 
 // Default Web App URL (สามารถตั้งค่าผ่านหน้าเว็บ หรือใส่ค่าเริ่มต้นที่นี่ได้เมื่อ Deploy แล้ว)
-const DEFAULT_GAS_WEB_APP_URL = '';
+const DEFAULT_GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyWPEo6i-G2gLbtjgZSBcxqmimGns74k-uTQYi1uynuyk5FWzPjrYaUnOcS66OshY0K4w/exec';
+
+// ==========================================
+// PIN (2 ระดับ) — Apps Script เป็นคนตรวจ หน้าเว็บแค่จำไว้ในเครื่อง
+// ==========================================
+let authErrorListener = null;
+
+export function onAuthError(callback) {
+  authErrorListener = callback;
+}
+
+export function getAuthRole() {
+  return localStorage.getItem(KEY_AUTH_ROLE) || '';
+}
+
+function getPin() {
+  return localStorage.getItem(KEY_AUTH_PIN) || '';
+}
+
+export function logout() {
+  localStorage.removeItem(KEY_AUTH_PIN);
+  localStorage.removeItem(KEY_AUTH_ROLE);
+  clearLocalCache();
+}
+
+/**
+ * ส่งคำสั่งไป Apps Script พร้อม PIN (POST text/plain ไม่ติด CORS preflight และ PIN ไม่อยู่ใน URL)
+ */
+async function gasRequest(payload, pinOverride) {
+  const gasUrl = getGasUrl();
+  if (!gasUrl) return null;
+  const res = await fetch(gasUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ...payload, pin: pinOverride !== undefined ? pinOverride : getPin() }),
+    redirect: 'follow'
+  });
+  const data = await res.json();
+  if (data && data.authError && pinOverride === undefined && typeof authErrorListener === 'function') {
+    authErrorListener(data.error);
+  }
+  return data;
+}
+
+/**
+ * เข้าสู่ระบบด้วย PIN -> { ok, role } (role: admin | team)
+ */
+export async function login(pin) {
+  if (!getGasUrl()) return { ok: false, error: 'ยังไม่ได้ตั้งค่า URL ของ Apps Script' };
+  try {
+    const data = await gasRequest({ action: 'login' }, String(pin || '').trim());
+    if (!data || !data.ok) return { ok: false, error: data?.error || 'เข้าสู่ระบบไม่สำเร็จ' };
+    localStorage.setItem(KEY_AUTH_PIN, String(pin).trim());
+    localStorage.setItem(KEY_AUTH_ROLE, data.role);
+    return { ok: true, role: data.role };
+  } catch (err) {
+    return { ok: false, error: 'เชื่อมต่อ Apps Script ไม่ได้ ตรวจสอบ URL หรืออินเทอร์เน็ต' };
+  }
+}
+
+export async function changePins(adminPin, teamPin) {
+  const res = await postToCloud({ action: 'changePins', adminPin, teamPin });
+  if (res && res.ok && adminPin && getAuthRole() === 'admin') {
+    localStorage.setItem(KEY_AUTH_PIN, String(adminPin).trim());
+  }
+  return res || { ok: false, error: 'ยังไม่ได้เชื่อมต่อ Apps Script' };
+}
 
 // Callback แจ้งสถานะการซิงค์ให้ UI ทราบ ('offline' | 'syncing' | 'synced' | 'error')
 let syncStatusListener = null;
@@ -126,20 +195,21 @@ function getClosedPeriodSet() {
 }
 
 function currentUserLabel() {
-  return localStorage.getItem('castrol_active_role') || 'admin';
+  const territory = localStorage.getItem('castrol_active_role') || '';
+  return getAuthRole() === 'admin' ? 'admin' : `team:${territory}`;
 }
 
 // ล้างแคชเวอร์ชันเก่า (Transactions แบบเดิม + mock data)
 export function initDB() {
   if (localStorage.getItem('castrol_db_version') !== DB_VERSION) {
-    ['castrol_promo_transactions', KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY]
+    ['castrol_promo_transactions', KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY, KEY_ENROLLMENTS]
       .forEach(k => localStorage.removeItem(k));
     localStorage.setItem('castrol_db_version', DB_VERSION);
   }
 }
 
 export function clearLocalCache() {
-  [KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY, KEY_LAST_SYNC]
+  [KEY_DSRS, KEY_CUSTOMERS, KEY_LEDGER, KEY_CLAIMS, KEY_PERIODS, KEY_PROMO_AUDIT, KEY_SALES_SUMMARY, KEY_ENROLLMENTS, KEY_LAST_SYNC]
     .forEach(k => localStorage.removeItem(k));
 }
 
@@ -161,12 +231,7 @@ export async function syncFromCloud() {
 
   notifySyncStatus('syncing', 'กำลังซิงค์ข้อมูลกับ Google Sheets...');
   try {
-    const sep = gasUrl.includes('?') ? '&' : '?';
-    const res = await fetch(`${gasUrl}${sep}action=getAll&t=${Date.now()}`, {
-      method: 'GET',
-      redirect: 'follow'
-    });
-    const data = await res.json();
+    const data = await gasRequest({ action: 'getAll' });
 
     if (!data || !data.ok) {
       throw new Error(data?.error || 'Invalid response from Google Sheets');
@@ -182,6 +247,7 @@ export async function syncFromCloud() {
     savePeriods(data.periods || []);
     savePromoAudit(data.promoAudit || []);
     saveSalesSummary(data.salesSummary || []);
+    saveEnrollments(data.enrollments || []);
 
     localStorage.setItem(KEY_LAST_SYNC, nowIso());
     notifySyncStatus('synced', 'เชื่อมต่อ Google Sheets ออนไลน์');
@@ -202,15 +268,7 @@ async function postToCloud(payload) {
 
   notifySyncStatus('syncing', 'กำลังบันทึกลง Google Sheets...');
   try {
-    const res = await fetch(gasUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8'
-      },
-      body: JSON.stringify(payload),
-      redirect: 'follow'
-    });
-    const data = await res.json();
+    const data = await gasRequest(payload);
     if (!data || !data.ok) {
       throw new Error(data?.error || 'Apps Script returned an error');
     }
@@ -253,6 +311,69 @@ export function saveClaims(rows) {
 export function savePeriods(rows) { writeJson(KEY_PERIODS, rows || []); }
 export function savePromoAudit(rows) { writeJson(KEY_PROMO_AUDIT, rows || []); }
 export function saveSalesSummary(rows) { writeJson(KEY_SALES_SUMMARY, rows || []); }
+export function saveEnrollments(rows) {
+  writeJson(KEY_ENROLLMENTS, (rows || []).map(r => ({ ...r, customerId: String(r.customerId), targetAmount: Number(r.targetAmount || 0) })));
+}
+
+// ==========================================
+// ร้านสะสม (DSR เลือกร้านที่จะใช้เงินสะสมซื้อของให้) — ไม่มีผลต่อการคำนวณเงินสะสม
+// ==========================================
+export function getEnrollments({ activeOnly = true } = {}) {
+  const all = readJson(KEY_ENROLLMENTS, []);
+  return activeOnly ? all.filter(e => e.status === 'active') : all;
+}
+
+export function getActiveEnrollment(customerId) {
+  return getEnrollments().find(e => String(e.customerId) === String(customerId)) || null;
+}
+
+export function addEnrollment({ customerId, dsrId, wishItem = '', targetAmount = 0 }) {
+  const all = readJson(KEY_ENROLLMENTS, []);
+  const now = nowIso();
+  const existing = all.find(e => String(e.customerId) === String(customerId) && e.status === 'active');
+  let enrollment;
+  if (existing) {
+    Object.assign(existing, { dsrId: dsrId || existing.dsrId, wishItem, targetAmount: Number(targetAmount || 0), updatedAt: now });
+    enrollment = existing;
+  } else {
+    enrollment = {
+      id: `ENR-${customerId}-${Date.now()}`,
+      customerId: String(customerId),
+      dsrId: dsrId || '',
+      wishItem,
+      targetAmount: Number(targetAmount || 0),
+      status: 'active',
+      enrolledAt: now,
+      enrolledBy: currentUserLabel(),
+      updatedAt: now
+    };
+    all.push(enrollment);
+  }
+  writeJson(KEY_ENROLLMENTS, all);
+  postToCloud({ action: 'addEnrollment', enrollment });
+  return enrollment;
+}
+
+export function updateEnrollment(id, { wishItem = '', targetAmount = 0 }) {
+  const all = readJson(KEY_ENROLLMENTS, []);
+  const e = all.find(x => x.id === id);
+  if (!e) return false;
+  Object.assign(e, { wishItem, targetAmount: Number(targetAmount || 0), updatedAt: nowIso() });
+  writeJson(KEY_ENROLLMENTS, all);
+  postToCloud({ action: 'updateEnrollment', id, updates: { wishItem, targetAmount } });
+  return true;
+}
+
+export function removeEnrollment(id) {
+  const all = readJson(KEY_ENROLLMENTS, []);
+  const e = all.find(x => x.id === id);
+  if (!e) return false;
+  e.status = 'removed';
+  e.updatedAt = nowIso();
+  writeJson(KEY_ENROLLMENTS, all);
+  postToCloud({ action: 'removeEnrollment', id });
+  return true;
+}
 
 /**
  * มุมมองแบบเก่า (type: earn / claim) สำหรับหน้าจอเดิม
@@ -327,14 +448,9 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
 
       if (gasUrl) {
         try {
-          const sep = gasUrl.includes('?') ? '&' : '?';
           // ดึงย้อนหลัง 3 เดือนก่อน startMonth เพื่อใช้ตรวจร้าน GO DEEP (ไม่ซื้อเกิน 3 เดือน)
           const historyStart = Math.max(1, startMonth - 3);
-          const res = await fetch(`${gasUrl}${sep}action=fetchSalesRaw&startMonth=${historyStart}&t=${Date.now()}`, {
-            method: 'GET',
-            redirect: 'follow'
-          });
-          const data = await res.json();
+          const data = await gasRequest({ action: 'fetchSalesRaw', startMonth: historyStart });
           if (data && data.ok && Array.isArray(data.rows)) {
             rawRows = data.rows;
             fetchedViaGas = true;

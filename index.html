@@ -14,6 +14,37 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="dark-theme">
+  <!-- LOGIN OVERLAY (PIN 2 ระดับ: ภูม/เฟิร์น = ดูทั้งหมด, ทีมขาย = ร้านสะสมของเขตตัวเอง) -->
+  <div id="login-overlay" class="login-overlay">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="logo-text-green">Castrol</span> Promo
+        <div class="text-muted" style="font-size:13px; font-weight:500;">Nice Center Oil</div>
+      </div>
+
+      <!-- Step 1: PIN -->
+      <form id="login-pin-form" class="login-step">
+        <label for="login-pin-input">ใส่ PIN เพื่อเข้าใช้งาน</label>
+        <input type="password" id="login-pin-input" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="••••" required>
+        <button type="submit" class="btn btn-primary" id="login-pin-btn" style="width:100%;">เข้าสู่ระบบ</button>
+        <p class="login-error" id="login-error"></p>
+        <button type="button" class="login-link" id="login-toggle-url">ตั้งค่าการเชื่อมต่อ</button>
+        <div id="login-url-box" style="display:none;">
+          <input type="url" id="login-gas-url-input" placeholder="https://script.google.com/macros/s/xxxx/exec">
+          <button type="button" class="btn btn-secondary btn-sm" id="login-save-url-btn" style="width:100%; margin-top:6px;">บันทึก URL</button>
+        </div>
+      </form>
+
+      <!-- Step 2: เลือกเขต (ทีมขาย) -->
+      <form id="login-territory-form" class="login-step" style="display:none;">
+        <label for="login-territory-select">เลือกเขตของคุณ</label>
+        <select id="login-territory-select" required></select>
+        <button type="submit" class="btn btn-primary" style="width:100%;">เข้าหน้าร้านสะสมของฉัน</button>
+        <p class="text-muted text-xs" style="margin-top:8px;">เครื่องนี้จะจำเขตไว้ เปลี่ยนเขตได้ที่เมนูด้านซ้าย</p>
+      </form>
+    </div>
+  </div>
+
   <!-- Layout Wrapper -->
   <div class="app-container">
     
@@ -37,6 +68,10 @@
       </div>
       
       <nav class="nav-menu">
+        <button class="nav-item" data-tab="my-shops" id="nav-my-shops" style="display:none;">
+          <i data-lucide="piggy-bank"></i>
+          <span>ร้านสะสมของฉัน</span>
+        </button>
         <button class="nav-item active" data-tab="dashboard" id="nav-dashboard">
           <i data-lucide="layout-dashboard"></i>
           <span>แผงควบคุม (Dashboard)</span>
@@ -70,6 +105,10 @@
           <i data-lucide="sun" class="sun-icon"></i>
           <i data-lucide="moon" class="moon-icon"></i>
           <span>โหมดสีมืด / สว่าง</span>
+        </button>
+        <button id="logout-btn" class="theme-toggle-btn" title="ออกจากระบบ">
+          <i data-lucide="log-out"></i>
+          <span>ออกจากระบบ</span>
         </button>
         <div class="user-profile">
           <div class="avatar" id="user-avatar-char">ภ</div>
@@ -182,6 +221,28 @@
           </div>
         </section>
 
+        <!-- MY SHOPS TAB (ทีมขาย: ร้านที่เลือกสะสมเพื่อแลกซื้อของให้ลูกค้า) -->
+        <section id="my-shops-tab" class="tab-content">
+          <div class="actions-bar" style="margin-bottom: 16px;">
+            <div class="search-box">
+              <i data-lucide="search"></i>
+              <input type="text" id="my-shops-search-input" placeholder="ค้นหาร้านสะสม...">
+            </div>
+            <button class="btn btn-primary" id="open-enroll-modal-btn">
+              <i data-lucide="plus"></i> เพิ่มร้านสะสม
+            </button>
+          </div>
+          <div id="my-shops-summary" class="my-shops-summary"></div>
+          <div id="my-shops-list" class="my-shops-list"></div>
+
+          <div class="panel" style="margin-top: 20px;">
+            <div class="panel-header">
+              <h2><i data-lucide="truck"></i> ของที่อนุมัติแล้ว รอส่งมอบให้ลูกค้า</h2>
+            </div>
+            <div class="panel-body" id="my-shops-pending-deliveries"></div>
+          </div>
+        </section>
+
         <!-- CUSTOMERS TAB -->
         <section id="customers-tab" class="tab-content">
           <div class="actions-bar filter-bar-custom">
@@ -231,6 +292,16 @@
                 <option value="">ทุกร้าน</option>
                 <option value="GODEEP">GO DEEP</option>
                 <option value="REGULAR">ร้านปกติ</option>
+              </select>
+            </div>
+
+            <!-- Enrollment Filter -->
+            <div class="filter-group">
+              <label for="filter-enroll">ร้านสะสม:</label>
+              <select id="filter-enroll">
+                <option value="">ทั้งหมด</option>
+                <option value="enrolled">เซลล์เลือกสะสม</option>
+                <option value="not_enrolled">ยังไม่มีใครเลือก</option>
               </select>
             </div>
 
@@ -827,6 +898,24 @@
 
             <div class="panel">
               <div class="panel-header">
+                <h2><i data-lucide="key-round"></i> เปลี่ยน PIN</h2>
+              </div>
+              <div class="panel-body block-flow">
+                <p class="text-muted text-sm">PIN เป็นตัวเลข 4–8 หลัก เก็บใน Apps Script (ไม่อยู่ในชีต) เว้นช่องที่ไม่ต้องการเปลี่ยนไว้ได้ หลังเปลี่ยน PIN ทีมขาย ทุกเครื่องของทีมต้องใส่ PIN ใหม่</p>
+                <div class="form-group">
+                  <label for="new-admin-pin-input">PIN ภูม/เฟิร์น (ดูข้อมูลทั้งหมด)</label>
+                  <input type="password" id="new-admin-pin-input" inputmode="numeric" maxlength="8" placeholder="เว้นว่าง = ไม่เปลี่ยน">
+                </div>
+                <div class="form-group">
+                  <label for="new-team-pin-input">PIN ทีมขาย (ใช้ร่วมกันทุกคน)</label>
+                  <input type="password" id="new-team-pin-input" inputmode="numeric" maxlength="8" placeholder="เว้นว่าง = ไม่เปลี่ยน">
+                </div>
+                <button class="btn btn-primary btn-icon-label" id="btn-change-pins"><i data-lucide="save"></i> บันทึก PIN ใหม่</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
                 <h2><i data-lucide="lock"></i> ตั้งต้นยอดยกมา & ปิดงวด</h2>
               </div>
               <div class="panel-body block-flow">
@@ -1237,6 +1326,40 @@
           <button type="submit" class="btn btn-success btn-icon-label" id="claim-modal-submit-btn">
             <i data-lucide="send"></i> ส่งคำขอเบิกเพื่อรออนุมัติบิล
           </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ENROLL MODAL (เพิ่ม/แก้ร้านสะสม) -->
+  <div class="modal-overlay" id="enroll-modal">
+    <div class="modal-content">
+      <button class="btn-close-modal" onclick="closeModal('enroll-modal')">
+        <i data-lucide="x"></i>
+      </button>
+      <div class="modal-header">
+        <h2 id="enroll-modal-title">เพิ่มร้านสะสม</h2>
+        <p class="text-muted text-sm" id="enroll-modal-sub">ค้นหาร้านในเขตของคุณ ด้วยรหัสหรือชื่อร้าน</p>
+      </div>
+      <form id="enroll-form">
+        <input type="hidden" id="enroll-edit-id">
+        <div class="form-group" id="enroll-search-group">
+          <input type="text" id="enroll-search-input" placeholder="พิมพ์รหัสร้าน หรือ ชื่อร้าน..." autocomplete="off">
+          <div id="enroll-search-results" class="enroll-search-results"></div>
+        </div>
+        <input type="hidden" id="enroll-customer-id">
+        <div id="enroll-selected-info" class="enroll-selected-info" style="display:none;"></div>
+        <div class="form-group">
+          <label for="enroll-wish-input">ของที่ลูกค้าอยากได้ (ไม่บังคับ)</label>
+          <input type="text" id="enroll-wish-input" placeholder="เช่น ตู้เย็น, เครื่องปั่นไฟ, ชุดเครื่องมือช่าง">
+        </div>
+        <div class="form-group">
+          <label for="enroll-target-input">ราคาโดยประมาณ (บาท, ไม่บังคับ)</label>
+          <input type="number" id="enroll-target-input" min="0" step="1" placeholder="เช่น 8000">
+        </div>
+        <div class="form-actions mt-4">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('enroll-modal')">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary" id="enroll-submit-btn">บันทึกร้านสะสม</button>
         </div>
       </form>
     </div>

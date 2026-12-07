@@ -3,6 +3,7 @@
  * CASTROL PROMO TRACKER - GOOGLE APPS SCRIPT BACKEND (Google Sheets + Drive)
  * GAS project: nice-promo-tracker (ผูกกับ Spreadsheet 1RJUff…)
  * v4-ledger: ข้อมูลหลักอยู่ที่ชีต Ledger / Claims / Periods (ชีต Transactions เดิมเก็บไว้อ่านอย่างเดียว)
+ * v5-pin: ทุกคำสั่งต้องแนบ PIN (ตั้งด้วย setupPins) ร้านสะสมของ DSR อยู่ที่ชีต Enrollments
  * ============================================================================
  * ไฟล์ Google Sheets: https://docs.google.com/spreadsheets/d/1RJUff_c7NA8tt64nybrloH83KgYypmtzBr4PhIRSUmE/edit
  *
@@ -16,7 +17,8 @@
  *    - ดำเนินการในฐานะ (Execute as): เลือก "ฉัน (Me)"
  *    - ผู้ที่มีสิทธิ์เข้าถึง (Who has access): เลือก "ทุกคน (Anyone)"
  * 6. กด "การทำให้ใช้งานได้ (Deploy)" > กดอนุญาตสิทธิ์ (Authorize access -> Advanced -> Go to ... unsafe -> Allow)
- * 7. คัดลอก "URL ของเว็บแอป (Web app URL)" ที่ลงท้ายด้วย /exec ไปวางในหน้า "ตั้งค่าระบบ" ของเว็บได้เลย!
+ * 7. คัดลอก "URL ของเว็บแอป (Web app URL)" ที่ลงท้ายด้วย /exec ไปวางในหน้าใส่ PIN ของเว็บ (ลิงก์ "ตั้งค่าการเชื่อมต่อ")
+ * 8. ตั้ง PIN ครั้งแรก: แก้ค่าในฟังก์ชัน setupPins (PIN ภูม/เฟิร์น และ PIN ทีมขาย ตัวเลข 4–8 หลัก) แล้วเลือก setupPins กด Run
  * ============================================================================
  */
 
@@ -62,6 +64,7 @@ const SHEET_HEADERS = {
     'rejectReason',
     'createdAt'
   ],
+  Enrollments: ['id', 'customerId', 'dsrId', 'wishItem', 'targetAmount', 'status', 'enrolledAt', 'enrolledBy', 'updatedAt'],
   SalesSummary: ['id', 'customerId', 'periodKey', 'groupKey', 'groupLabel', 'sortOrder', 'buyCases', 'buyOther', 'buyAmount', 'focText'],
   PromoAudit: [
     'id',
@@ -120,7 +123,7 @@ function setupSheets() {
   });
 
   // คอลัมน์รหัส/งวดต้องเป็นข้อความ ไม่ให้ Sheets แปลง '2026-10' หรือรหัสร้านเป็นวันที่/ตัวเลข
-  ['Ledger', 'Claims', 'Periods', 'PromoAudit', 'SalesSummary'].forEach(name => {
+  ['Ledger', 'Claims', 'Periods', 'PromoAudit', 'SalesSummary', 'Enrollments'].forEach(name => {
     const sheet = ss.getSheetByName(name);
     if (!sheet) return;
     ['id', 'customerId', 'periodKey', 'refId'].forEach(colName => {
@@ -139,90 +142,217 @@ function setupSheets() {
   return { status: 'ok', message: 'Sheets initialized successfully' };
 }
 
+// ==========================================
+// PIN 2 ระดับ (เก็บใน Script Properties — ไม่อยู่ในชีต)
+//   ADMIN_PIN = ภูม/เฟิร์น: เห็นทุกอย่าง อนุมัติ ปิดงวด คำนวณโปร ตั้งค่า
+//   TEAM_PIN  = ทีมขาย (รหัสเดียวกันทุกคน): ดูร้าน เพิ่ม/เอาร้านสะสมออก เบิกของ บันทึกส่งของ
+// ==========================================
+// ตั้งครั้งแรก: แก้ 2 บรรทัดด้านล่าง แล้วเลือกฟังก์ชัน setupPins กด Run (เปลี่ยนภายหลังได้จากหน้าตั้งค่าในเว็บ)
+function setupPins() {
+  const ADMIN = 'ใส่PINภูม-เฟิร์น';
+  const TEAM = 'ใส่PINทีมขาย';
+  validateNewPins(ADMIN, TEAM);
+  PropertiesService.getScriptProperties().setProperties({ ADMIN_PIN: ADMIN, TEAM_PIN: TEAM });
+  console.log('ตั้ง PIN เรียบร้อย');
+}
+
+function validateNewPins(adminPin, teamPin) {
+  const a = String(adminPin || '').trim();
+  const t = String(teamPin || '').trim();
+  if (!/^\d{4,8}$/.test(a) || !/^\d{4,8}$/.test(t)) throw new Error('PIN ต้องเป็นตัวเลข 4–8 หลัก');
+  if (a === t) throw new Error('PIN ผู้ดูแลกับ PIN ทีมขายต้องไม่ซ้ำกัน');
+}
+
+// action ที่ PIN ทีมขายทำได้ (ที่เหลือต้องใช้ PIN ผู้ดูแล)
+const TEAM_ACTIONS = ['login', 'getAll', 'createClaim', 'updateClaim', 'addEnrollment', 'updateEnrollment', 'removeEnrollment'];
+// action อ่านอย่างเดียว ไม่ต้องล็อก
+const READ_ACTIONS = ['login', 'getAll', 'fetchSalesRaw'];
+
 /**
- * GET Endpoint: ดึงข้อมูลทั้งหมดส่งกลับเป็น JSON
+ * ตรวจ PIN -> 'admin' | 'team' | null
+ * กันเดารหัส: ผิดเกิน 20 ครั้งใน 10 นาที ปิดการเข้าสู่ระบบ 10 นาที
  */
-function doGet(e) {
-  try {
-    const action = (e && e.parameter && e.parameter.action) || 'getAll';
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    setupSheets();
-
-    if (action === 'ping') {
-      return jsonResponse({ ok: true, message: 'Connected to Castrol Promo Google Sheets', version: 'v4-ledger' });
-    }
-
-    if (action === 'fetchSalesRaw') {
-      const startMonth = Number((e && e.parameter && e.parameter.startMonth) || 10);
-      const salesSs = SpreadsheetApp.openById(SALES_RAW_SPREADSHEET_ID);
-      const salesSheet = salesSs.getSheetByName(SALES_RAW_SHEET_NAME) || salesSs.getSheets()[0];
-      if (!salesSheet || salesSheet.getLastRow() <= 1) {
-        return jsonResponse({ ok: true, rows: [], totalRows: 0 });
-      }
-      const allValues = salesSheet.getDataRange().getValues();
-      const rawHeaders = allValues[0].map(h => String(h || '').trim());
-      const monthIdx = rawHeaders.indexOf('เดือน');
-      const rows = [];
-      for (let r = 1; r < allValues.length; r++) {
-        const rowArr = allValues[r];
-        const m = monthIdx !== -1 ? Number(rowArr[monthIdx] || 0) : 10;
-        if (m >= startMonth) {
-          const obj = {};
-          rawHeaders.forEach((h, idx) => {
-            if (h) obj[h] = rowArr[idx] !== undefined && rowArr[idx] !== null ? rowArr[idx] : '';
-          });
-          rows.push(obj);
-        }
-      }
-      return jsonResponse({
-        ok: true,
-        rows: rows,
-        totalRows: rows.length,
-        sourceSheet: SALES_RAW_SPREADSHEET_ID
-      });
-    }
-
-    return jsonResponse({
-      ok: true,
-      version: 'v4-ledger',
-      dsrs: readSheetAsObjects(ss.getSheetByName('DSRs'), SHEET_HEADERS.DSRs),
-      customers: readSheetAsObjects(ss.getSheetByName('Customers'), SHEET_HEADERS.Customers),
-      periods: readPeriods(ss),
-      ledger: readLedger(ss),
-      claims: readClaims(ss),
-      promoAudit: readSheetAsObjects(ss.getSheetByName('PromoAudit'), SHEET_HEADERS.PromoAudit).map(a => ({
-        ...a,
-        periodKey: String(a.periodKey),
-        netAccumulatedValue: Number(a.netAccumulatedValue || 0)
-      })),
-      salesSummary: readSheetAsObjects(ss.getSheetByName('SalesSummary'), SHEET_HEADERS.SalesSummary).map(s => ({
-        ...s,
-        customerId: String(s.customerId),
-        periodKey: normalizePeriodKey(s.periodKey),
-        sortOrder: Number(s.sortOrder || 0),
-        buyCases: Number(s.buyCases || 0),
-        buyAmount: Number(s.buyAmount || 0)
-      })),
-      updatedAt: new Date().toISOString()
-    });
-  } catch (err) {
-    return jsonResponse({ ok: false, error: err.toString() });
+function authenticate(pin) {
+  const props = PropertiesService.getScriptProperties();
+  const adminPin = props.getProperty('ADMIN_PIN');
+  const teamPin = props.getProperty('TEAM_PIN');
+  if (!adminPin || !teamPin) {
+    throw new Error('ยังไม่ได้ตั้ง PIN — เปิด Apps Script แล้วรันฟังก์ชัน setupPins ก่อน');
   }
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('pin_fail') || 0);
+  if (fails >= 20) throw new Error('ใส่ PIN ผิดหลายครั้งเกินไป กรุณารอ 10 นาที');
+  const p = String(pin || '').trim();
+  if (p && p === adminPin) return 'admin';
+  if (p && p === teamPin) return 'team';
+  cache.put('pin_fail', String(fails + 1), 600);
+  return null;
 }
 
 /**
- * POST Endpoint: รับคำสั่งเพิ่ม/แก้ไข และอัปโหลดรูปเข้า Google Drive
+ * GET: ใช้ทดสอบการเชื่อมต่อเท่านั้น (ข้อมูลทั้งหมดต้องขอผ่าน POST พร้อม PIN)
+ */
+function doGet(e) {
+  return jsonResponse({ ok: true, message: 'Connected to Castrol Promo Google Sheets', version: 'v5-pin' });
+}
+
+/**
+ * ข้อมูลทั้งหมดสำหรับหน้าเว็บ (ทีมขายไม่ได้รับ PromoAudit)
+ */
+function buildAllData(ss, role) {
+  const data = {
+    ok: true,
+    version: 'v5-pin',
+    role: role,
+    dsrs: readSheetAsObjects(ss.getSheetByName('DSRs'), SHEET_HEADERS.DSRs).map(d => ({ id: d.id, name: d.name, phone: d.phone })),
+    customers: readSheetAsObjects(ss.getSheetByName('Customers'), SHEET_HEADERS.Customers),
+    periods: readPeriods(ss),
+    ledger: readLedger(ss),
+    claims: readClaims(ss),
+    enrollments: readEnrollments(ss),
+    salesSummary: readSheetAsObjects(ss.getSheetByName('SalesSummary'), SHEET_HEADERS.SalesSummary).map(s => ({
+      ...s,
+      customerId: String(s.customerId),
+      periodKey: normalizePeriodKey(s.periodKey),
+      sortOrder: Number(s.sortOrder || 0),
+      buyCases: Number(s.buyCases || 0),
+      buyAmount: Number(s.buyAmount || 0)
+    })),
+    updatedAt: new Date().toISOString()
+  };
+  const audit = readSheetAsObjects(ss.getSheetByName('PromoAudit'), SHEET_HEADERS.PromoAudit).map(a => ({
+    ...a,
+    periodKey: String(a.periodKey),
+    netAccumulatedValue: Number(a.netAccumulatedValue || 0)
+  }));
+  // ทีมขายได้แค่ยอดคาดการณ์รายไตรมาสต่อร้าน (ไว้แสดง "คาดการณ์ Q4") ไม่ได้รายละเอียดทั้งหมด
+  data.promoAudit = role === 'admin'
+    ? audit
+    : audit.filter(a => /-Q\d$/.test(a.periodKey)).map(a => ({ id: a.id, customerId: String(a.customerId), periodKey: a.periodKey, netAccumulatedValue: a.netAccumulatedValue }));
+  return data;
+}
+
+function fetchSalesRawRows(startMonth) {
+  const salesSs = SpreadsheetApp.openById(SALES_RAW_SPREADSHEET_ID);
+  const salesSheet = salesSs.getSheetByName(SALES_RAW_SHEET_NAME) || salesSs.getSheets()[0];
+  if (!salesSheet || salesSheet.getLastRow() <= 1) {
+    return { ok: true, rows: [], totalRows: 0 };
+  }
+  const allValues = salesSheet.getDataRange().getValues();
+  const rawHeaders = allValues[0].map(h => String(h || '').trim());
+  const monthIdx = rawHeaders.indexOf('เดือน');
+  const rows = [];
+  for (let r = 1; r < allValues.length; r++) {
+    const rowArr = allValues[r];
+    const m = monthIdx !== -1 ? Number(rowArr[monthIdx] || 0) : 10;
+    if (m >= startMonth) {
+      const obj = {};
+      rawHeaders.forEach((h, idx) => {
+        if (h) obj[h] = rowArr[idx] !== undefined && rowArr[idx] !== null ? rowArr[idx] : '';
+      });
+      rows.push(obj);
+    }
+  }
+  return { ok: true, rows: rows, totalRows: rows.length, sourceSheet: SALES_RAW_SPREADSHEET_ID };
+}
+
+/**
+ * POST Endpoint: ทุกคำสั่งต้องแนบ pin
  * Ledger = เขียนเพิ่มอย่างเดียว ยกเว้นแถว EARN_FOC อัตโนมัติของงวดที่ยังเปิด (แทนที่ได้ตอนคำนวณใหม่)
  */
 function doPost(e) {
+  let payload;
+  try {
+    payload = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return jsonResponse({ ok: false, error: 'Bad request' });
+  }
+  const action = payload.action;
+
+  // ---- ตรวจ PIN และสิทธิ์ ----
+  let role;
+  try {
+    role = authenticate(payload.pin);
+  } catch (err) {
+    return jsonResponse({ ok: false, authError: true, error: err.message });
+  }
+  if (!role) return jsonResponse({ ok: false, authError: true, error: 'PIN ไม่ถูกต้อง' });
+  if (role !== 'admin' && !TEAM_ACTIONS.includes(action)) {
+    return jsonResponse({ ok: false, authError: true, error: 'ต้องใช้ PIN ผู้ดูแลสำหรับคำสั่งนี้' });
+  }
+  if (role === 'team' && action === 'updateClaim' && (!payload.updates || payload.updates.status !== 'delivered')) {
+    return jsonResponse({ ok: false, authError: true, error: 'ทีมขายบันทึกได้เฉพาะการส่งมอบของ' });
+  }
+
+  // ---- คำสั่งอ่าน (ไม่ต้องล็อก) ----
+  if (READ_ACTIONS.includes(action)) {
+    try {
+      if (action === 'login') return jsonResponse({ ok: true, role: role });
+      const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+      setupSheets();
+      if (action === 'getAll') return jsonResponse(buildAllData(ss, role));
+      return jsonResponse(fetchSalesRawRows(Number(payload.startMonth || 10)));
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err.toString() });
+    }
+  }
+
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
 
   try {
-    const payload = JSON.parse(e.postData.contents);
-    const action = payload.action;
     const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     setupSheets();
+
+    // ---- ร้านสะสม (DSR เลือกเอง ไม่ต้องอนุมัติ) ----
+    if (action === 'addEnrollment') {
+      const sheet = ss.getSheetByName('Enrollments');
+      const en = payload.enrollment || {};
+      const custId = String(en.customerId || '').trim();
+      if (!custId) return jsonResponse({ ok: false, error: 'ไม่มีรหัสร้าน' });
+      const now = new Date().toISOString();
+      const active = readEnrollments(ss).find(x => x.customerId === custId && x.status === 'active');
+      if (active) {
+        const updates = { dsrId: en.dsrId || active.dsrId, wishItem: en.wishItem || '', targetAmount: Number(en.targetAmount || 0), updatedAt: now };
+        updateRowById(sheet, SHEET_HEADERS.Enrollments, active.id, updates);
+        return jsonResponse({ ok: true, enrollment: Object.assign({}, active, updates) });
+      }
+      const row = {
+        id: en.id || ('ENR-' + custId + '-' + Date.now()),
+        customerId: custId,
+        dsrId: en.dsrId || '',
+        wishItem: en.wishItem || '',
+        targetAmount: Number(en.targetAmount || 0),
+        status: 'active',
+        enrolledAt: now,
+        enrolledBy: en.enrolledBy || role,
+        updatedAt: now
+      };
+      appendObjectToSheet(sheet, SHEET_HEADERS.Enrollments, row);
+      return jsonResponse({ ok: true, enrollment: row });
+    }
+
+    if (action === 'updateEnrollment') {
+      const u = payload.updates || {};
+      const updates = { wishItem: u.wishItem || '', targetAmount: Number(u.targetAmount || 0), updatedAt: new Date().toISOString() };
+      const ok = updateRowById(ss.getSheetByName('Enrollments'), SHEET_HEADERS.Enrollments, payload.id, updates);
+      return jsonResponse({ ok: ok, updates: updates });
+    }
+
+    if (action === 'removeEnrollment') {
+      const ok = updateRowById(ss.getSheetByName('Enrollments'), SHEET_HEADERS.Enrollments, payload.id, { status: 'removed', updatedAt: new Date().toISOString() });
+      return jsonResponse({ ok: ok });
+    }
+
+    // ---- เปลี่ยน PIN (ผู้ดูแลเท่านั้น) ----
+    if (action === 'changePins') {
+      const props = PropertiesService.getScriptProperties();
+      const newAdmin = String(payload.adminPin || props.getProperty('ADMIN_PIN')).trim();
+      const newTeam = String(payload.teamPin || props.getProperty('TEAM_PIN')).trim();
+      validateNewPins(newAdmin, newTeam);
+      props.setProperties({ ADMIN_PIN: newAdmin, TEAM_PIN: newTeam });
+      return jsonResponse({ ok: true });
+    }
 
     if (action === 'addCustomer') {
       const cust = payload.customer;
@@ -476,6 +606,15 @@ function readLedger(ss) {
     periodKey: normalizePeriodKey(r.periodKey),
     date: formatDateStr(r.date),
     amount: Number(r.amount || 0)
+  }));
+}
+
+function readEnrollments(ss) {
+  return readSheetAsObjects(ss.getSheetByName('Enrollments'), SHEET_HEADERS.Enrollments).map(x => ({
+    ...x,
+    id: String(x.id),
+    customerId: String(x.customerId),
+    targetAmount: Number(x.targetAmount || 0)
   }));
 }
 

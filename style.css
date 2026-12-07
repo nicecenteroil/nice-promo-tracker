@@ -2097,3 +2097,205 @@ textarea:focus {
   border-radius: var(--radius-sm);
   white-space: nowrap;
 }
+
+
+/* ==========================================
+   LOGIN (PIN) & ร้านสะสมของฉัน
+   ========================================== */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: var(--bg-app);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.login-overlay.active {
+  display: flex;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 28px 24px;
+  box-shadow: var(--shadow-lg);
+}
+
+.login-brand {
+  font-size: 22px;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.login-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.login-step label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.login-step input,
+.login-step select {
+  width: 100%;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+#login-pin-input {
+  font-size: 24px;
+  letter-spacing: 8px;
+  text-align: center;
+}
+
+.login-error {
+  color: var(--color-danger);
+  font-size: 13px;
+  min-height: 18px;
+  margin: 0;
+  text-align: center;
+}
+
+.login-link {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: center;
+}
+
+.my-shops-summary {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.my-shops-summary .summary-chip {
+  background: var(--bg-card, var(--bg-sidebar));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 10px);
+  padding: 10px 14px;
+  min-width: 150px;
+}
+
+.my-shops-summary .summary-chip .lbl {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.my-shops-summary .summary-chip .val {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.my-shops-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.shop-card {
+  background: var(--bg-card, var(--bg-sidebar));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shop-card .shop-name {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.shop-card .shop-balance {
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.shop-card .wish {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.2);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--castrol-green);
+}
+
+.shop-card .card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.enroll-search-results {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+
+.enroll-result {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.enroll-result:hover {
+  border-color: var(--castrol-green);
+}
+
+.enroll-selected-info {
+  border: 1px solid var(--castrol-green);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.empty-my-shops {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-lg);
+}
