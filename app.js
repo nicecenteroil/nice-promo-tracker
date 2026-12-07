@@ -946,11 +946,17 @@ window.openLedger = function(customerId) {
         cursorClass = 'clickable-ledger-item';
       }
 
+      const descLines = String(t.description || '').split('\n').filter(Boolean);
+      const descHtml = descLines.length > 1
+        ? `<div class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${descLines[0]}</div>
+           <div class="text-muted text-xs" style="margin-top: 3px; line-height: 1.45;">${descLines.slice(1).join('<br>')}</div>`
+        : `<span class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${t.description}</span>`;
+
       const row = document.createElement('tr');
       row.innerHTML = `
         <td style="vertical-align:top;">${formatThaiDate(t.date)}</td>
         <td style="vertical-align:top;">
-          <span class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${t.description}</span>
+          ${descHtml}
         </td>
         <td style="text-align: center; vertical-align:top; font-weight: 500;">
           ${t.qty || '-'}

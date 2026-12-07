@@ -830,6 +830,7 @@ function calculateGreedyTiers(totalCases, tiers, month) {
       breakdown.push({
         minCases: tier.minCases,
         times,
+        qtyPerSet: tier.qty,
         rewardType: tier.rewardType,
         rewardQty,
         unitName: tier.pricing.unitName,
@@ -1170,9 +1171,10 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           ? `แถมเกิน ${overParts.join(' + ') || ''} (−${Math.abs(netAccumulatedValue).toLocaleString()}฿)`.replace('  ', ' ')
           : (unclaimedSummaryParts.join(' + ') || 'ครบแล้ว (0)');
 
+        const shortUnit = (u) => (u === 'กระป๋อง' ? 'กป.' : u);
         const tierBreakdownText = tierResult.breakdown
-          .map(b => `ครบ ${b.minCases} ลัง ×${b.times} (${b.rewardQty} ${b.unitName})`)
-          .join(' + ') || `ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง ไม่ถึงขั้นต่ำ`;
+          .map(b => `โปรซื้อ ${b.minCases} ลัง แถม ${b.qtyPerSet} ${shortUnit(b.unitName)} จำนวน ${b.times} ชุด`)
+          .join(' + ') || `ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (ไม่ถึงขั้นโปร)`;
 
         const auditId = `AUTO_${custId}_${promo.id}_${period.key}`;
 
@@ -1203,6 +1205,12 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
 
         // ค้างแถม (> 0) หรือแถมเกิน (< 0) -> สร้างรายการในสมุดบัญชีร้าน
         if (netAccumulatedValue !== 0) {
+          const focStatusLine = netAccumulatedValue < 0
+            ? `ได้สิทธิ์ ${entitledText} • แถมในบิลแล้ว ${actualText} → ${unclaimedText}`
+            : (actualFocValue === 0
+              ? `ได้สิทธิ์ ${entitledText} • ยังไม่ได้แถมในบิล → ค้างแถม ${unclaimedText}`
+              : `ได้สิทธิ์ ${entitledText} • แถมในบิลแล้ว ${actualText} → ค้างแถม ${unclaimedText}`);
+
           autoTransactions.push({
             id: auditId,
             customerId: custId,
@@ -1213,7 +1221,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             qty: Number(totalQualifyingCases.toFixed(2)),
             rate: 0,
             promoVal: netAccumulatedValue,
-            description: `[คำนวณอัตโนมัติ ${period.label}] ${promo.name} • ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (${tierBreakdownText}) • สิทธิ์แถม: ${entitledText} | แถมจริง: ${actualText} | ${netAccumulatedValue < 0 ? '' : 'ค้างแถมสะสม: '}${unclaimedText}`,
+            description: `${promo.name} (${period.label})\n${tierBreakdownText} (ยอดซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง)\n${focStatusLine}`,
             status: 'approved'
           });
         }
@@ -1304,7 +1312,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
               qty: Number((remPW1 + remActiv).toFixed(2)),
               rate: 0,
               promoVal: netAccumulatedValue,
-              description: `[คำนวณอัตโนมัติ ${periodLabel}] Bike Point & 2IWS: ชุดคละ PW1+Activ • เศษคละ ${remPW1 + remActiv} ลัง • สิทธิ์แถม: 2 กป. (×${unitPrice}฿) — ของแถมที่ให้แล้วหักในรายการ Activ หลัก`,
+              description: `Bike Point & 2IWS: ชุดคละ PW1 + Activ (${periodLabel})\nโปรซื้อคละ 5 ลัง แถม 2 กป. จำนวน 1 ชุด (เศษคละ ${Number((remPW1 + remActiv).toFixed(2))} ลัง)\nได้สิทธิ์ 2 กป. (×${unitPrice}฿) • ยังไม่ได้แถมในบิล`,
               status: 'approved'
             });
           }
@@ -1525,7 +1533,7 @@ function evaluateGoDeep(rows, cust, custId, auditRecords, autoTransactions) {
       qty: Number(totalCases.toFixed(2)),
       rate: 0,
       promoVal: net,
-      description: `[คำนวณอัตโนมัติ สะสม Q4] GO DEEP BIKE • ซื้อ ${Number(totalCases.toFixed(2))} ลัง • สิทธิ์แถม: ${entParts.join(' + ') || '-'} | แถมจริง: ${actParts.join(' + ') || '0'} | ${unclaimedText}`,
+      description: `GO DEEP BIKE (สะสม Q4)\nโปรซื้อทุก 1 ลัง แถม 1 กป. จำนวน ${entitledBottles} ชุด (ยอดซื้อ ${Number(totalCases.toFixed(2))} ลัง)\nได้สิทธิ์ ${entParts.join(' + ') || '-'} • แถมในบิลแล้ว ${actParts.join(' + ') || '0'} → ${unclaimedText}`,
       status: 'approved'
     });
   }
