@@ -146,6 +146,16 @@ function renderSalesSummary(customerId) {
     </table>`;
 }
 
+// ใส่จำนวนร้านในตัวเลือก ทุกร้าน / GO DEEP / ร้านปกติ
+function updateProgramFilterCounts(selectEl, custs) {
+  if (!selectEl) return;
+  const godeep = custs.filter(c => c.program === 'GODEEP').length;
+  const labels = { '': `ทุกร้าน (${custs.length})`, GODEEP: `GO DEEP (${godeep})`, REGULAR: `ร้านปกติ (${custs.length - godeep})` };
+  [...selectEl.options].forEach(o => {
+    if (labels[o.value] !== undefined) o.textContent = labels[o.value];
+  });
+}
+
 // ป้ายร้าน GO DEEP (ร้านใหม่ / ไม่ซื้อเกิน 3 เดือน) — AUTO = ระบบตรวจจากประวัติซื้อ, กำหนดเอง = คอลัมน์ goDeepOverride ในชีต Customers
 function goDeepBadge(c) {
   if (c.program !== 'GODEEP') return '';
@@ -282,6 +292,7 @@ function setupEventListeners() {
   document.getElementById('filter-segment').addEventListener('change', renderCustomers);
   document.getElementById('filter-dsr')?.addEventListener('change', renderCustomers);
   document.getElementById('filter-budget')?.addEventListener('change', renderCustomers);
+  document.getElementById('filter-program')?.addEventListener('change', renderCustomers);
   document.getElementById('hide-zero-budget-checkbox').addEventListener('change', renderCustomers);
 
   // DSR Overview Search
@@ -515,7 +526,7 @@ function setupEventListeners() {
     salesRawCsvInput.addEventListener('change', handleSalesRawCsvUpload);
   }
 
-  ['audit-search-input', 'audit-filter-period', 'audit-filter-promo', 'audit-only-unclaimed-checkbox'].forEach(id => {
+  ['audit-search-input', 'audit-filter-period', 'audit-filter-promo', 'audit-filter-program', 'audit-only-unclaimed-checkbox'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener('input', renderPromoAuditTab);
@@ -712,6 +723,7 @@ function renderCustomers() {
   const filterDsrGroup = document.getElementById('filter-dsr-group');
   const filterDsr = filterDsrEl ? filterDsrEl.value : '';
   const filterBudget = document.getElementById('filter-budget')?.value || '';
+  const filterProgram = document.getElementById('filter-program')?.value || '';
   const hideZeroBudget = document.getElementById('hide-zero-budget-checkbox').checked;
   
   const customers = db.getCustomers();
@@ -726,12 +738,21 @@ function renderCustomers() {
 
   const statsMap = new Map();
 
+  // จำนวนร้านแต่ละกลุ่ม (ตามเขต DSR ที่เลือก) แสดงในตัวเลือกโปร GO DEEP
+  updateProgramFilterCounts(
+    document.getElementById('filter-program'),
+    customers.filter(c => (isDsr ? c.dsrId === currentRole : (!filterDsr || c.dsrId === filterDsr)))
+  );
+
   const filtered = customers.filter(c => {
     // DSR-specific customer view scoping
     if (isDsr && c.dsrId !== currentRole) {
       return false;
     }
     if (!isDsr && filterDsr && c.dsrId !== filterDsr) {
+      return false;
+    }
+    if (filterProgram && (c.program || 'REGULAR') !== filterProgram) {
       return false;
     }
 
@@ -2483,7 +2504,11 @@ function handleSalesRawCsvUpload(e) {
 }
 
 function renderPromoAuditTab() {
-  const allAudit = db.getPromoAudit() || [];
+  const programVal = document.getElementById('audit-filter-program')?.value || '';
+  const programById = new Map(db.getCustomers().map(c => [String(c.id), c.program || 'REGULAR']));
+  updateProgramFilterCounts(document.getElementById('audit-filter-program'), db.getCustomers());
+  // ตัวกรอง GO DEEP มีผลกับทั้งการ์ดสรุปและตาราง
+  const allAudit = (db.getPromoAudit() || []).filter(a => !programVal || (programById.get(String(a.customerId)) || 'REGULAR') === programVal);
   const searchVal = (document.getElementById('audit-search-input')?.value || '').trim().toLowerCase();
   const periodVal = document.getElementById('audit-filter-period')?.value || '';
   const promoVal = document.getElementById('audit-filter-promo')?.value || '';
