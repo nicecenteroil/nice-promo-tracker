@@ -280,6 +280,8 @@ function setupEventListeners() {
   document.getElementById('customer-search-input').addEventListener('input', renderCustomers);
   document.getElementById('filter-province').addEventListener('change', renderCustomers);
   document.getElementById('filter-segment').addEventListener('change', renderCustomers);
+  document.getElementById('filter-dsr')?.addEventListener('change', renderCustomers);
+  document.getElementById('filter-budget')?.addEventListener('change', renderCustomers);
   document.getElementById('hide-zero-budget-checkbox').addEventListener('change', renderCustomers);
 
   // DSR Overview Search
@@ -686,11 +688,30 @@ function renderDashboard() {
   }
 }
 
-// 2. Customer List Renderer with Segment & Budget Filters
+function populateCustomerDsrFilter() {
+  const select = document.getElementById('filter-dsr');
+  if (!select) return;
+  const currentVal = select.value;
+  select.innerHTML = '<option value="">ทั้งหมด</option>';
+  db.getDSRs().forEach(d => {
+    select.insertAdjacentHTML('beforeend', `<option value="${d.id}">${d.name}</option>`);
+  });
+  if (currentVal && [...select.options].some(o => o.value === currentVal)) {
+    select.value = currentVal;
+  }
+}
+
+// 2. Customer List Renderer with Segment, DSR & Budget Filters
 function renderCustomers() {
+  populateCustomerDsrFilter();
+
   const searchQuery = document.getElementById('customer-search-input').value.toLowerCase();
   const filterProvince = document.getElementById('filter-province').value;
   const filterSegment = document.getElementById('filter-segment').value;
+  const filterDsrEl = document.getElementById('filter-dsr');
+  const filterDsrGroup = document.getElementById('filter-dsr-group');
+  const filterDsr = filterDsrEl ? filterDsrEl.value : '';
+  const filterBudget = document.getElementById('filter-budget')?.value || '';
   const hideZeroBudget = document.getElementById('hide-zero-budget-checkbox').checked;
   
   const customers = db.getCustomers();
@@ -699,15 +720,24 @@ function renderCustomers() {
   tbody.innerHTML = '';
 
   const isDsr = currentRole !== 'admin';
+  if (filterDsrGroup) {
+    filterDsrGroup.style.display = isDsr ? 'none' : 'flex';
+  }
+
+  const statsMap = new Map();
 
   const filtered = customers.filter(c => {
     // DSR-specific customer view scoping
     if (isDsr && c.dsrId !== currentRole) {
       return false;
     }
+    if (!isDsr && filterDsr && c.dsrId !== filterDsr) {
+      return false;
+    }
 
     const dsrName = dsrs.find(d => d.id === c.dsrId)?.name || '';
     const stats = db.getCustomerStats(c.id);
+    statsMap.set(c.id, stats);
 
     // Filter Search
     const matchesSearch = c.name.toLowerCase().includes(searchQuery) || 
@@ -734,8 +764,30 @@ function renderCustomers() {
       matchesZeroBudget = stats.accumulated !== 0 || stats.remaining !== 0;
     }
 
-    return matchesSearch && matchesProvince && matchesSegment && matchesZeroBudget;
+    // Filter Budget / Amount
+    let matchesBudget = true;
+    if (filterBudget === 'has_remaining') {
+      matchesBudget = stats.remaining > 0;
+    } else if (filterBudget === 'gte_1000') {
+      matchesBudget = stats.remaining >= 1000;
+    } else if (filterBudget === 'gte_3000') {
+      matchesBudget = stats.remaining >= 3000;
+    } else if (filterBudget === 'gte_5000') {
+      matchesBudget = stats.remaining >= 5000;
+    } else if (filterBudget === 'negative') {
+      matchesBudget = stats.remaining < 0;
+    }
+
+    return matchesSearch && matchesProvince && matchesSegment && matchesZeroBudget && matchesBudget;
   });
+
+  if (filterBudget === 'desc_remaining') {
+    filtered.sort((a, b) => statsMap.get(b.id).remaining - statsMap.get(a.id).remaining);
+  } else if (filterBudget === 'asc_remaining') {
+    filtered.sort((a, b) => statsMap.get(a.id).remaining - statsMap.get(b.id).remaining);
+  } else if (filterBudget === 'desc_accumulated') {
+    filtered.sort((a, b) => statsMap.get(b.id).accumulated - statsMap.get(a.id).accumulated);
+  }
 
   if (filtered.length === 0) {
     tbody.innerHTML = `
@@ -750,7 +802,7 @@ function renderCustomers() {
 
   filtered.forEach(c => {
     const dsrName = dsrs.find(d => d.id === c.dsrId)?.name || 'ไม่มีผู้ดูแล';
-    const stats = db.getCustomerStats(c.id);
+    const stats = statsMap.get(c.id) || db.getCustomerStats(c.id);
     
     const remainingClass = stats.remaining < 0 ? 'text-danger' : 'text-primary';
 

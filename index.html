@@ -214,6 +214,30 @@
               </select>
             </div>
 
+            <!-- DSR Filter -->
+            <div class="filter-group" id="filter-dsr-group">
+              <label for="filter-dsr">เซลล์ (DSR):</label>
+              <select id="filter-dsr">
+                <option value="">ทั้งหมด</option>
+              </select>
+            </div>
+
+            <!-- Budget / Amount Filter & Sort -->
+            <div class="filter-group">
+              <label for="filter-budget">ยอดเงิน:</label>
+              <select id="filter-budget" style="width: 190px;">
+                <option value="">ทั้งหมด (เรียงปกติ)</option>
+                <option value="desc_remaining">คงเหลือ: มาก → น้อย</option>
+                <option value="asc_remaining">คงเหลือ: น้อย → มาก</option>
+                <option value="desc_accumulated">งบสะสม: มาก → น้อย</option>
+                <option value="has_remaining">มียอดคงเหลือ (&gt; 0 ฿)</option>
+                <option value="gte_1000">คงเหลือ ≥ 1,000 ฿</option>
+                <option value="gte_3000">คงเหลือ ≥ 3,000 ฿</option>
+                <option value="gte_5000">คงเหลือ ≥ 5,000 ฿</option>
+                <option value="negative">ยอดติดลบ (&lt; 0 ฿)</option>
+              </select>
+            </div>
+
             <!-- New Hide Zero-Budget Checkbox -->
             <div class="checkbox-filter-group">
               <input type="checkbox" id="hide-zero-budget-checkbox" class="custom-checkbox-input">
