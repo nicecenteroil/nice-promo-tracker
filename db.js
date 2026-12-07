@@ -273,7 +273,9 @@ export function getTransactions() {
       qty: 0,
       rate: 0,
       promoVal: Math.round(Number(r.amount || 0)),
-      description: `[${ENTRY_TYPE_LABELS[r.entryType] || r.entryType}] ${r.note || ''}`.trim(),
+      description: r.entryType === 'EARN_FOC' && r.note
+        ? r.note
+        : `[${ENTRY_TYPE_LABELS[r.entryType] || r.entryType}] ${r.note || ''}`.trim(),
       status: 'approved',
       receiptUrl: ''
     }));

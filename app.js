@@ -852,6 +852,46 @@ function renderCustomers() {
 // ==========================================
 // LEDGER DETAIL MODAL & STATEMENT
 // ==========================================
+function formatLedgerDescription(rawDesc) {
+  let text = String(rawDesc || '').trim();
+  // ลบ prefix เก่า "[ค้างแถม (คำนวณอัตโนมัติ)]" ออก
+  text = text.replace(/^\[ค้างแถม \(คำนวณอัตโนมัติ\)\]\s*/i, '');
+
+  // ถ้าเป็นรูปแบบใหม่ (มีขึ้นบรรทัดใหม่ \n อยู่แล้ว) ใช้ได้เลย
+  if (text.includes('\n')) return text;
+
+  // แปลงข้อความรูปแบบเก่า "[คำนวณอัตโนมัติ ...] ชื่อโปร • ซื้อ X ลัง (ครบ ...) • สิทธิ์แถม: ... | แถมจริง: ... | ..."
+  const m = text.match(/^\[คำนวณอัตโนมัติ\s+([^\]]+)\]\s*(.+?)\s*•\s*ซื้อ\s+([\d.,]+)\s*ลัง\s*(?:\(([^)]*(?:\([^)]*\)[^)]*)*)\))?\s*•\s*สิทธิ์แถม:\s*([^|]+)\|\s*แถมจริง:\s*([^|]+)\|\s*(.+)$/);
+  if (m) {
+    const period = m[1].trim();
+    const promoName = m[2].trim();
+    const boughtCases = m[3].trim();
+    let tierRaw = (m[4] || '').trim();
+    const entitled = m[5].trim().replace(/กระป๋อง/g, 'กป.');
+    const actual = m[6].trim().replace(/กระป๋อง/g, 'กป.');
+    let unclaimed = m[7].trim().replace(/^ค้างแถมสะสม:\s*/, '').replace(/กระป๋อง/g, 'กป.');
+
+    if (tierRaw) {
+      tierRaw = tierRaw.replace(/ครบ\s*(\d+)\s*ลัง\s*×(\d+)\s*\((\d+)\s*([^)]+)\)/g, (_, minC, times, totalQty, unit) => {
+        const t = Number(times) || 1;
+        const perSet = Number(totalQty) / t;
+        const u = unit.trim() === 'กระป๋อง' ? 'กป.' : unit.trim();
+        return `โปรซื้อ ${minC} ลัง แถม ${perSet} ${u} จำนวน ${t} ชุด`;
+      });
+    } else {
+      tierRaw = `ซื้อ ${boughtCases} ลัง`;
+    }
+
+    const focLine = actual.startsWith('ไม่ได้แถม')
+      ? `ได้สิทธิ์ ${entitled} • ยังไม่ได้แถมในบิล → ค้างแถม ${unclaimed}`
+      : `ได้สิทธิ์ ${entitled} • แถมในบิลแล้ว ${actual} → ค้างแถม ${unclaimed}`;
+
+    return `${promoName} (${period})\n${tierRaw} (ยอดซื้อ ${boughtCases} ลัง)\n${focLine}`;
+  }
+
+  return text;
+}
+
 window.openLedger = function(customerId) {
   const customer = db.getCustomers().find(c => c.id === customerId);
   const dsrs = db.getDSRs();
@@ -946,11 +986,12 @@ window.openLedger = function(customerId) {
         cursorClass = 'clickable-ledger-item';
       }
 
-      const descLines = String(t.description || '').split('\n').filter(Boolean);
+      const formattedDesc = formatLedgerDescription(t.description);
+      const descLines = formattedDesc.split('\n').filter(Boolean);
       const descHtml = descLines.length > 1
         ? `<div class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${descLines[0]}</div>
            <div class="text-muted text-xs" style="margin-top: 3px; line-height: 1.45;">${descLines.slice(1).join('<br>')}</div>`
-        : `<span class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${t.description}</span>`;
+        : `<span class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${formattedDesc}</span>`;
 
       const row = document.createElement('tr');
       row.innerHTML = `
