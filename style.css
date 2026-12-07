@@ -1178,6 +1178,51 @@ textarea:focus {
   padding: 8px 12px;
 }
 
+/* แถบตัวกรอง: ตัวกรองทั้งหมดอยู่บรรทัดเดียว, ช่องติ๊กอยู่บรรทัดถัดไป */
+.filter-bar-custom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.filter-bar-custom .filter-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.filter-bar-custom .search-box {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+.filter-bar-custom .filter-group {
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.filter-bar-custom .filter-group label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.filter-bar-custom .filter-group select {
+  width: auto;
+  max-width: 128px;
+  padding: 7px 8px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.filter-bar-custom #filter-budget,
+.filter-bar-custom #audit-filter-promo {
+  max-width: 160px;
+}
+
 /* New custom checkbox styling */
 .checkbox-filter-group {
   display: flex;

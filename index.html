@@ -185,6 +185,8 @@
         <!-- CUSTOMERS TAB -->
         <section id="customers-tab" class="tab-content">
           <div class="actions-bar filter-bar-custom">
+            <!-- ตัวกรองทั้งหมดอยู่บรรทัดเดียว (เลื่อนซ้าย-ขวาได้ถ้าจอแคบ) -->
+            <div class="filter-row">
             <div class="search-box">
               <i data-lucide="search"></i>
               <input type="text" id="customer-search-input" placeholder="ค้นหาชื่อร้านค้า หรือ จังหวัด...">
@@ -216,7 +218,7 @@
 
             <!-- DSR Filter -->
             <div class="filter-group" id="filter-dsr-group">
-              <label for="filter-dsr">เซลล์ (DSR):</label>
+              <label for="filter-dsr">DSR:</label>
               <select id="filter-dsr">
                 <option value="">ทั้งหมด</option>
               </select>
@@ -224,7 +226,7 @@
 
             <!-- GO DEEP Filter -->
             <div class="filter-group">
-              <label for="filter-program">โปร GO DEEP:</label>
+              <label for="filter-program">GO DEEP:</label>
               <select id="filter-program">
                 <option value="">ทุกร้าน</option>
                 <option value="GODEEP">GO DEEP</option>
@@ -235,7 +237,7 @@
             <!-- Budget / Amount Filter & Sort -->
             <div class="filter-group">
               <label for="filter-budget">ยอดเงิน:</label>
-              <select id="filter-budget" style="width: 190px;">
+              <select id="filter-budget">
                 <option value="">ทั้งหมด (เรียงปกติ)</option>
                 <option value="desc_remaining">คงเหลือ: มาก → น้อย</option>
                 <option value="asc_remaining">คงเหลือ: น้อย → มาก</option>
@@ -248,7 +250,9 @@
               </select>
             </div>
 
-            <!-- New Hide Zero-Budget Checkbox -->
+            </div>
+
+            <!-- New Hide Zero-Budget Checkbox (บรรทัดของตัวเอง) -->
             <div class="checkbox-filter-group">
               <input type="checkbox" id="hide-zero-budget-checkbox" class="custom-checkbox-input">
               <label for="hide-zero-budget-checkbox" class="custom-checkbox-label">
@@ -678,6 +682,7 @@
 
               <!-- Filter Bar for Audit Table -->
               <div class="actions-bar filter-bar-custom" style="margin-bottom: 12px;">
+                <div class="filter-row">
                 <div class="search-box">
                   <i data-lucide="search"></i>
                   <input type="text" id="audit-search-input" placeholder="ค้นหารหัสร้าน, ชื่อร้าน หรือ โปรโมชั่น...">
@@ -708,12 +713,13 @@
                   </select>
                 </div>
                 <div class="filter-group">
-                  <label for="audit-filter-program">โปร GO DEEP:</label>
+                  <label for="audit-filter-program">GO DEEP:</label>
                   <select id="audit-filter-program">
                     <option value="">ทุกร้าน</option>
                     <option value="GODEEP">GO DEEP</option>
                     <option value="REGULAR">ร้านปกติ</option>
                   </select>
+                </div>
                 </div>
                 <div class="checkbox-filter-group">
                   <input type="checkbox" id="audit-only-unclaimed-checkbox" class="custom-checkbox-input" checked>
