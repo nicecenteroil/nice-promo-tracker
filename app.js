@@ -181,7 +181,16 @@ function updateCloudStatusUI(state, message) {
 }
 
 // ตารางสรุปการซื้อ & ของแถมรายเดือน แยกกลุ่มสินค้า (ในหน้าสมุดบัญชีร้าน)
-// แถว = กลุ่มสินค้า, คอลัมน์ = เดือน, ในช่อง = ซื้อกี่ลัง / แถมไปแล้วเท่าไหร่ / ยอดเงิน
+// แถว = กลุ่มสินค้า (แบ่งหมวด MCO/PCO/อื่นๆ), คอลัมน์ = เดือน, ช่อง = ซื้อ (ล.) + แถม (สีเขียว) บรรทัดเดียว
+const SUMMARY_MCO_KEYS = new Set(['PW1_SUPERBIKE', 'PW1_ULTIMATE', 'PW1_REGULAR', 'ACTIV_REGULAR', 'ACTIV_ESSENTIAL', 'FMT_GO2T', 'FMT_MCO-ANCIL']);
+const SUMMARY_PCO_KEYS = new Set(['EDGE', 'MAG_FS', 'MAG_PS', 'GTX_FS', 'GTX_PS', 'ENGINE_SHAMPOO', 'FMT_GTX', 'FMT_CT', 'FMT_VISCO 3000']);
+const SUMMARY_SHORT_LABELS = {
+  MAG_FS: 'Magnatec สังเคราะห์', MAG_PS: 'Magnatec กึ่งสังเคราะห์',
+  SPECIALTY: 'Specialty', FMT_FREE: 'ของแถม/พรีเมียม', 'FMT_MCO-ANCIL': 'MCO อื่นๆ', FMT_GTX: 'GTX ทั่วไป'
+};
+const shortUnits = txt => String(txt || '')
+  .replace(/ ลัง/g, ' ล.').replace(/ แกลลอน/g, ' กล.').replace(/ ถัง 18L/g, ' ถัง');
+
 function renderSalesSummary(customerId) {
   const box = document.getElementById('sales-summary-container');
   if (!box) return;
@@ -195,39 +204,58 @@ function renderSalesSummary(customerId) {
   const months = [...new Set(rows.map(r => r.periodKey))].sort();
   const groups = new Map();
   rows.forEach(r => {
-    if (!groups.has(r.groupKey)) groups.set(r.groupKey, { label: r.groupLabel, order: Number(r.sortOrder ?? 99), cells: {} });
+    if (!groups.has(r.groupKey)) {
+      const sec = SUMMARY_MCO_KEYS.has(r.groupKey) ? 'MCO' : SUMMARY_PCO_KEYS.has(r.groupKey) ? 'PCO' : 'อื่นๆ';
+      groups.set(r.groupKey, { key: r.groupKey, label: SUMMARY_SHORT_LABELS[r.groupKey] || r.groupLabel, sec, order: Number(r.sortOrder ?? 99), cells: {} });
+    }
     groups.get(r.groupKey).cells[r.periodKey] = r;
   });
-  const sortedGroups = [...groups.values()].sort((a, b) => a.order - b.order || String(a.label).localeCompare(String(b.label)));
-  const fmtN = n => Number(n || 0).toLocaleString('th-TH');
+  const fmtN = n => Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
   const cellHtml = c => {
-    if (!c) return '<span class="text-muted">-</span>';
+    if (!c) return '<span class="text-muted">·</span>';
     const buyParts = [];
-    if (c.buyCases) buyParts.push(`${fmtN(c.buyCases)} ลัง`);
-    if (c.buyOther) buyParts.push(c.buyOther);
-    const buy = buyParts.length ? `<div style="font-weight:600;">ซื้อ ${buyParts.join(' + ')}</div>` : '';
-    const amt = c.buyAmount ? `<div class="text-muted text-xs">${fmtN(c.buyAmount)} ฿</div>` : '';
-    const foc = c.focText ? `<div class="text-success text-xs" style="font-weight:600;">🎁 แถม ${c.focText}</div>` : '';
-    return buy + amt + foc || '<span class="text-muted">-</span>';
+    if (c.buyCases) buyParts.push(`${fmtN(c.buyCases)} ล.`);
+    if (c.buyOther) buyParts.push(shortUnits(c.buyOther));
+    const buy = buyParts.length ? `<span style="font-weight:600;">${buyParts.join(' + ')}</span>` : '';
+    const foc = c.focText ? `<span class="text-success" style="font-size:11px; font-weight:600; margin-left:4px;">+${shortUnits(c.focText)}</span>` : '';
+    return buy + foc || '<span class="text-muted">·</span>';
   };
+  const td = 'text-align:center; padding:5px 6px; white-space:nowrap;';
+  const secOrder = ['MCO', 'PCO', 'อื่นๆ'];
+  const body = secOrder.map(sec => {
+    const gs = [...groups.values()].filter(g => g.sec === sec)
+      .sort((a, b) => a.order - b.order || String(a.label).localeCompare(String(b.label)));
+    if (!gs.length) return '';
+    return `<tr><td colspan="${months.length + 1}" style="background:var(--color-bg-muted, rgba(0,0,0,0.04)); font-size:11px; font-weight:600; color:var(--color-text-muted, #64748b); padding:3px 6px;">${sec}</td></tr>`
+      + gs.map(g => `<tr>
+          <td style="padding:5px 6px; white-space:nowrap;">${escapeHtml(g.label)}</td>
+          ${months.map(m => `<td style="${td}">${cellHtml(g.cells[m])}</td>`).join('')}
+        </tr>`).join('');
+  }).join('');
+  const monthCases = months.map(m => rows.filter(r => r.periodKey === m).reduce((s, r) => s + Number(r.buyCases || 0), 0));
   const monthTotals = months.map(m => rows.filter(r => r.periodKey === m).reduce((s, r) => s + Number(r.buyAmount || 0), 0));
   box.innerHTML = `
-    <table class="data-table">
+    <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--color-text-muted, #64748b); margin-bottom:6px;">
+      <span><b style="color:inherit;">3 ล.</b> = ซื้อ</span>
+      <span class="text-success" style="font-weight:600;">+2 กป. = แถมไปแล้ว</span>
+      <span>· = ไม่ได้ซื้อ</span>
+    </div>
+    <table class="data-table" style="font-size:13px;">
       <thead>
         <tr>
-          <th>กลุ่มสินค้า</th>
-          ${months.map(m => `<th style="text-align:center;">${monthLabel(m)}</th>`).join('')}
+          <th style="padding:6px;">กลุ่มสินค้า</th>
+          ${months.map(m => `<th style="text-align:center; padding:6px;">${monthLabel(m)}</th>`).join('')}
         </tr>
       </thead>
       <tbody>
-        ${sortedGroups.map(g => `
-          <tr>
-            <td style="font-weight:500;">${g.label}</td>
-            ${months.map(m => `<td style="text-align:center; vertical-align:top;">${cellHtml(g.cells[m])}</td>`).join('')}
-          </tr>`).join('')}
+        ${body}
         <tr>
-          <td style="font-weight:700;">ยอดซื้อรวม</td>
-          ${monthTotals.map(t => `<td style="text-align:center; font-weight:700;">${fmtN(t)} ฿</td>`).join('')}
+          <td style="font-weight:700; padding:5px 6px;">รวมลัง</td>
+          ${monthCases.map(t => `<td style="${td} font-weight:700;">${t ? fmtN(t) + ' ล.' : '·'}</td>`).join('')}
+        </tr>
+        <tr>
+          <td style="font-weight:700; padding:5px 6px;">ยอดซื้อรวม</td>
+          ${monthTotals.map(t => `<td style="${td} font-weight:700;">${fmtN(Math.round(t))} ฿</td>`).join('')}
         </tr>
       </tbody>
     </table>`;
