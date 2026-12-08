@@ -1004,6 +1004,28 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     const isGoDeep = cust.program === 'GODEEP';
     buildSalesSummary(rows, custId, startMonth, targetYear).forEach(s => salesSummary.push(s));
 
+    // Bike Point & 2IWS: วางแผนชุดคละต่อเดือนก่อน (ลังที่ใช้ในชุดคละจะถูกหักออกจากขั้นโปรหลัก)
+    const bpMixPlan = {};
+    if (!isGoDeep && ['BIKEPOINT', '2IWS'].includes(channel)) {
+      monthsPresent.forEach(m => {
+        let pw1Cases = 0;
+        let activCases = 0;
+        let mixAmt = 0;
+        rows.filter(r => r._month === m && !r._isFoc).forEach(r => {
+          if (r._productClass === 'PW1_REGULAR') {
+            const q = getQualifyingCases(r, r._productClass, 'MCO_BP_PW1_FAMILY_MTH');
+            pw1Cases += q;
+            if (q > 0) mixAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
+          } else if (r._productClass === 'ACTIV_REGULAR') {
+            const q = getQualifyingCases(r, r._productClass, 'MCO_BP_ACTIV_MTH');
+            activCases += q;
+            if (q > 0) mixAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
+          }
+        });
+        bpMixPlan[m] = { ...bestBikePointMix(pw1Cases, activCases, m), pw1Cases, activCases, mixAmt };
+      });
+    }
+
     PROMO_DEFINITIONS.forEach(promo => {
       // 1. ตรวจสอบสิทธิ์ประเภทร้านค้า (Channel)
       if (!promo.channels.includes('ALL') && !promo.channels.includes(channel)) {
@@ -1068,6 +1090,17 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             totalPurchaseAmount += parseNum(r.SumOfAmount || r.TurnOver || 0);
           }
         });
+
+        // ลังที่ใช้ไปในชุดคละ Bike Point แล้ว นับขั้นโปรหลักซ้ำไม่ได้
+        let mixNote = '';
+        const plan = bpMixPlan[period.refMonth];
+        if (plan && plan.useMix && period.months.length === 1) {
+          const reserved = promo.id === 'MCO_BP_PW1_FAMILY_MTH' ? plan.pw1Used : (promo.id === 'MCO_BP_ACTIV_MTH' ? plan.activUsed : 0);
+          if (reserved > 0) {
+            totalQualifyingCases = Math.max(0, totalQualifyingCases - reserved);
+            mixNote = ` (ใช้ ${reserved} ลังในชุดคละแล้ว)`;
+          }
+        }
 
         // ไม่มีทั้งยอดซื้อเข้าเกณฑ์และของแถม -> ข้าม (ถ้ามีของแถมแต่ไม่ถึงขั้น = แถมเกิน ต้องบันทึกติดลบ)
         if (totalQualifyingCases <= 0 && focRows.length === 0) return;
@@ -1174,7 +1207,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
         const shortUnit = (u) => (u === 'กระป๋อง' ? 'กป.' : u);
         const tierBreakdownText = tierResult.breakdown
           .map(b => `โปรซื้อ ${b.minCases} ลัง แถม ${b.qtyPerSet} ${shortUnit(b.unitName)} จำนวน ${b.times} ชุด`)
-          .join(' + ') || `ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (ไม่ถึงขั้นโปร)`;
+          .join(' + ') + mixNote || `ซื้อ ${Number(totalQualifyingCases.toFixed(2))} ลัง (ไม่ถึงขั้นโปร)${mixNote}`;
 
         const auditId = `AUTO_${custId}_${promo.id}_${period.key}`;
 
@@ -1231,31 +1264,14 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     // ตรวจสอบโปรพิเศษ Bike Point & 2IWS: ชุดคละ PW1 + Activ ครบ 5 ลัง (ต้องมี PW1 >= 1 ลัง) แถม Activ 4T 0.8L 2 กป. (จำกัด 1 ชุด/ร้าน/เดือน)
     if (!isGoDeep && ['BIKEPOINT', '2IWS'].includes(channel)) {
       monthsPresent.forEach(m => {
-        const mRows = rows.filter(r => r._month === m && !r._isFoc);
-        let pw1Cases = 0;
-        let activCases = 0;
-        let mixAmt = 0;
+        const plan = bpMixPlan[m];
+        if (!plan || !plan.useMix) return;
+        const { pw1Cases, activCases, mixAmt } = plan;
+        const totalMixCases = plan.pw1Used + plan.activUsed;
+        // สิทธิ์ Activ หลักหลังหักลังที่ใช้ในชุดคละ (ใช้หาของแถม Activ ที่ให้เกินสิทธิ์หลัก)
+        const activTierRes = calculateGreedyTiers(Math.max(0, activCases - plan.activUsed), PROMO_DEFINITIONS.find(p => p.id === 'MCO_BP_ACTIV_MTH').tiers, m);
 
-        mRows.forEach(r => {
-          if (r._productClass === 'PW1_REGULAR') {
-            const q = getQualifyingCases(r, r._productClass, 'MCO_BP_PW1_FAMILY_MTH');
-            pw1Cases += q;
-            if (q > 0) mixAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
-          } else if (r._productClass === 'ACTIV_REGULAR') {
-            const q = getQualifyingCases(r, r._productClass, 'MCO_BP_ACTIV_MTH');
-            activCases += q;
-            if (q > 0) mixAmt += parseNum(r.SumOfAmount || r.TurnOver || 0);
-          }
-        });
-
-        // ดูเศษที่เหลือจากการตัดขั้นโปรหลัก (3, 8, 25, 100)
-        const pw1TierRes = calculateGreedyTiers(pw1Cases, PROMO_DEFINITIONS.find(p => p.id === 'MCO_BP_PW1_FAMILY_MTH').tiers, m);
-        const activTierRes = calculateGreedyTiers(activCases, PROMO_DEFINITIONS.find(p => p.id === 'MCO_BP_ACTIV_MTH').tiers, m);
-
-        const remPW1 = pw1TierRes.unmatchedRemainderCases;
-        const remActiv = activTierRes.unmatchedRemainderCases;
-
-        if (remPW1 >= 1 && (remPW1 + remActiv) >= 5) {
+        {
           // ได้สิทธิ์ชุดคละ 1 ชุด = แถม Activ 4T 20W-40 0.8L จำนวน 2 กระป๋อง
           const mNames = { 10: 'ต.ค. 69', 11: 'พ.ย. 69', 12: 'ธ.ค. 69' };
           const periodKey = `2026-${String(m).padStart(2, '0')}`;
@@ -1272,10 +1288,25 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
           const unclaimedBottles = Math.max(0, entitledBottles - actualUsed);
           const unitPrice = FREE_ITEM_PRICING.ACTIV_4T_20W40_08L.unitPostTrade; // 108.5
           const entitledValue = Math.round(entitledBottles * unitPrice);
-          // ของแถม Activ ทั้งหมดถูกหักในรายการ Activ หลักแล้ว (ส่วนที่เกินสิทธิ์จะขึ้นแถมเกินที่นั่น)
-          // ชุดคละจึงลงสิทธิ์เต็ม 2 กป. ไม่หักซ้ำ ยอดรวมของร้านจึงถูกต้อง
-          const actualFocValue = 0;
-          const netAccumulatedValue = entitledValue;
+          // ของแถม Activ ที่ให้เกินสิทธิ์โปร Activ หลัก (สูงสุด 2 กป.) ย้ายมานับเป็นของแถมชุดคละ
+          // -> รายการ Activ หลักจะไม่ขึ้นแถมเกินในส่วนที่จริง ๆ คือของแถมชุดคละ (ยอดรวมของร้านเท่าเดิม)
+          const actualFocValue = Math.round(actualUsed * unitPrice);
+          const netAccumulatedValue = entitledValue - actualFocValue;
+          if (actualUsed > 0) {
+            const activId = `AUTO_${custId}_MCO_BP_ACTIV_MTH_${periodKey}`;
+            const activAudit = auditRecords.find(a => a.id === activId);
+            if (activAudit) {
+              activAudit.actualFocValue = Math.round(Number(activAudit.actualFocValue || 0) - actualFocValue);
+              activAudit.netAccumulatedValue = Math.round(Number(activAudit.netAccumulatedValue || 0) + actualFocValue);
+              activAudit.actualText = `${activAudit.actualText} (ย้าย ${actualUsed} กป. ไปนับในชุดคละ)`;
+              if (activAudit.netAccumulatedValue === 0) activAudit.unclaimedText = 'ครบแล้ว (0)';
+              const txIdx = autoTransactions.findIndex(t => t.id === activId);
+              if (txIdx !== -1) {
+                if (activAudit.netAccumulatedValue === 0) autoTransactions.splice(txIdx, 1);
+                else autoTransactions[txIdx].promoVal = activAudit.netAccumulatedValue;
+              }
+            }
+          }
 
           const auditId = `AUTO_${custId}_MCO_BP_MIXED_MTH_${periodKey}`;
           auditRecords.push({
@@ -1289,14 +1320,14 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             promoName: 'Bike Point & 2IWS: ชุดคละ PW1 + Activ (ครบ 5 ลัง)',
             periodKey,
             periodLabel,
-            qualifyingCases: Number((remPW1 + remActiv).toFixed(2)),
+            qualifyingCases: totalMixCases,
             purchaseAmount: Math.round(mixAmt),
-            tierBreakdownText: `เศษคละ PW1 (${remPW1}) + Activ (${remActiv}) ≥ 5 ลัง (จำกัด 1 ชุด)`,
+            tierBreakdownText: `ชุดคละ PW1 ${plan.pw1Used} + Activ ${plan.activUsed} ลัง (จำกัดร้านละ 1 ชุด/เดือน • เลือกเพราะได้ของแถมคุ้มกว่า ${Math.round(plan.valueWithMix - plan.valueWithout)}฿)`,
             entitledText: '2 กระป๋อง',
             entitledValue,
-            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง (หักในรายการ Activ หลักแล้ว)` : 'ไม่ได้แถม (0)',
+            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง (ส่วนที่แถม Activ เกินสิทธิ์โปรหลัก)` : 'ไม่ได้แถม (0)',
             actualFocValue,
-            unclaimedText: `สิทธิ์ 2 กระป๋อง (×${unitPrice}฿) — ของแถมที่ให้แล้วหักในรายการ Activ หลัก`,
+            unclaimedText: unclaimedBottles > 0 ? `${unclaimedBottles} กระป๋อง (×${unitPrice}฿)` : 'ครบแล้ว (0)',
             netAccumulatedValue,
             date: lastDay
           });
@@ -1309,10 +1340,10 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
               date: lastDay,
               type: 'earn',
               amount: Math.round(mixAmt),
-              qty: Number((remPW1 + remActiv).toFixed(2)),
+              qty: totalMixCases,
               rate: 0,
               promoVal: netAccumulatedValue,
-              description: `Bike Point & 2IWS: ชุดคละ PW1 + Activ (${periodLabel})\nโปรซื้อคละ 5 ลัง แถม 2 กป. จำนวน 1 ชุด (เศษคละ ${Number((remPW1 + remActiv).toFixed(2))} ลัง)\nได้สิทธิ์ 2 กป. (×${unitPrice}฿) • ยังไม่ได้แถมในบิล`,
+              description: `Bike Point & 2IWS: ชุดคละ PW1 + Activ (${periodLabel})\nชุดคละ PW1 ${plan.pw1Used} + Activ ${plan.activUsed} ลัง แถม Activ 2 กป. (จำกัดร้านละ 1 ชุด/เดือน • ซื้อทั้งเดือน PW1 ${Number(pw1Cases.toFixed(2))} / Activ ${Number(activCases.toFixed(2))} ลัง)\nได้สิทธิ์ 2 กป. (×${unitPrice}฿) • แถมแล้ว ${actualUsed} กป. → ค้างแถม ${unclaimedBottles} กป.`,
               status: 'approved'
             });
           }
@@ -1333,6 +1364,35 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
     discoveredDSRs: Array.from(dsrsMap.values()),
     processedRowsCount: filteredRows.length
   };
+}
+
+/**
+ * Bike Point & 2IWS: เลือกวิธีที่ร้านได้ของแถมคุ้มที่สุดในเดือน
+ *   แบบ A: ไม่ใช้ชุดคละ -> PW1 กับ Activ คิดขั้นโปรหลักแยกกัน
+ *   แบบ B: ใช้ชุดคละ 1 ชุด (5 ลัง, PW1 อย่างน้อย 1 ลัง) ได้ Activ 2 กป. แล้วลังที่เหลือค่อยคิดขั้นโปรหลัก
+ *   ลังที่ใช้ในชุดคละแล้ว นำไปนับขั้นโปรหลักซ้ำไม่ได้ / ชุดคละจำกัดร้านละ 1 ชุดต่อเดือน
+ * คืน { useMix, pw1Used, activUsed, valueWithMix, valueWithout }
+ */
+const BP_MIX_REWARD_BOTTLES = 2;
+function bestBikePointMix(pw1Cases, activCases, month) {
+  const pw1Tiers = PROMO_DEFINITIONS.find(p => p.id === 'MCO_BP_PW1_FAMILY_MTH').tiers;
+  const activTiers = PROMO_DEFINITIONS.find(p => p.id === 'MCO_BP_ACTIV_MTH').tiers;
+  const val = (cases, tiers) => (cases > 0 ? calculateGreedyTiers(cases, tiers, month).entitledValue : 0);
+  const pw1 = Math.floor(pw1Cases + 1e-9);
+  const activ = Math.floor(activCases + 1e-9);
+  const valueWithout = val(pw1Cases, pw1Tiers) + val(activCases, activTiers);
+  let best = { useMix: false, pw1Used: 0, activUsed: 0, valueWithMix: 0, valueWithout };
+  const mixValue = BP_MIX_REWARD_BOTTLES * FREE_ITEM_PRICING.ACTIV_4T_20W40_08L.unitPostTrade;
+  for (let x = 1; x <= Math.min(5, pw1); x++) {
+    const a = 5 - x;
+    if (a > activ) continue;
+    const v = mixValue + val(pw1Cases - x, pw1Tiers) + val(activCases - a, activTiers);
+    // ใช้ชุดคละเฉพาะเมื่อได้มากกว่าแบบไม่ใช้ (เท่ากัน = ไม่ใช้ เพื่อความง่าย)
+    if (v > Math.max(valueWithout, best.valueWithMix) + 1e-9) {
+      best = { useMix: true, pw1Used: x, activUsed: a, valueWithMix: v, valueWithout };
+    }
+  }
+  return best;
 }
 
 // ชื่อกลุ่มสินค้าสำหรับสรุปการซื้อ/ของแถมรายเดือนในสมุดบัญชีร้าน
