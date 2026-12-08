@@ -444,9 +444,11 @@ function getQualifyingCases(row, productClass, promoId) {
     }
   }
 
-  // เงื่อนไขพิเศษ MCO: ไม่นับรุ่นแถมเสื้อ และรุ่น 6x0.92L (3442330) ซื้อ 2 ลัง นับเป็น 1 ลัง
+  // เงื่อนไขพิเศษ MCO: รุ่น 6x0.92L (3442330) ซื้อ 2 ลัง นับเป็น 1 ลัง
+  // รุ่นแถมเสื้อ (เช่น PW1 4T 10W-30 12x1L เสื้อ) นับยอดซื้อได้ — แผนงานขาย MCO ห้ามแค่ "ใช้รุ่นแถมเสื้อเป็นของแถม"
+  // ยกเว้น GO DEEP ที่ระบุ "ไม่นับรวมรุ่นแถมเสื้อ"
   if (promoId.startsWith('MCO_')) {
-    if (isShirtPromoPack(code, name)) return 0;
+    if (promoId === 'MCO_GODEEP_BIKE' && isShirtPromoPack(code, name)) return 0;
     if (MCO_2_FOR_1_CODES.has(code) || name.toUpperCase().includes('6X0.92L')) {
       return qty / 2;
     }
@@ -1300,7 +1302,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             if (activAudit) {
               activAudit.actualFocValue = Math.round(Number(activAudit.actualFocValue || 0) - actualFocValue);
               activAudit.netAccumulatedValue = Math.round(Number(activAudit.netAccumulatedValue || 0) + actualFocValue);
-              activAudit.actualText = `${activAudit.actualText} (ย้าย ${actualUsed} กป. ไปนับในชุดคละ)`;
+              activAudit.actualText = `${activAudit.actualText} (${actualUsed} กป. นับเป็นของแถมชุดคละ)`;
               if (activAudit.netAccumulatedValue === 0) activAudit.unclaimedText = 'ครบแล้ว (0)';
               const txIdx = autoTransactions.findIndex(t => t.id === activId);
               if (txIdx !== -1) {
@@ -1327,7 +1329,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
             tierBreakdownText: `ชุดคละ PW1 ${plan.pw1Used} + Activ ${plan.activUsed} ลัง (จำกัดร้านละ 1 ชุด/เดือน • เลือกเพราะได้ของแถมคุ้มกว่า ${Math.round(plan.valueWithMix - plan.valueWithout)}฿)`,
             entitledText: '2 กระป๋อง',
             entitledValue,
-            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง (ส่วนที่แถม Activ เกินสิทธิ์โปรหลัก)` : 'ไม่ได้แถม (0)',
+            actualText: actualUsed > 0 ? `${actualUsed} กระป๋อง` : 'ไม่ได้แถม (0)',
             actualFocValue,
             unclaimedText: unclaimedBottles > 0 ? `${unclaimedBottles} กระป๋อง (×${unitPrice}฿)` : 'ครบแล้ว (0)',
             netAccumulatedValue,
