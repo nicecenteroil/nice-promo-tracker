@@ -952,7 +952,9 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
 
     const saleRaw = String(r['เซล'] || '').trim();
     const areaRaw = String(r['เขตการขาย'] || '').trim();
-    const segmentRaw = String(r.Segment || r.LastSegment || '').trim();
+    // ใช้ประเภทร้านปัจจุบัน (LastSegment = ค่าล่าสุดในทะเบียนลูกค้า) ก่อน Segment ที่ติดมากับบิลเก่า
+    // เช่น 113-2126 บิล ต.ค. ยังเป็น 4S แต่ทะเบียนแก้เป็น 2I แล้ว -> ต้องคิดโปรแบบ 2I
+    const segmentRaw = String(r.LastSegment || r.Segment || '').trim();
 
     // สกัดรหัสเซลส์และจังหวัด
     let dsrId = saleRaw.split(':')[0].trim() || 'DSR_DEFAULT';
