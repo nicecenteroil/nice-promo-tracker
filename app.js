@@ -1274,7 +1274,7 @@ window.openLedger = function(customerId) {
   if (txns.length === 0) {
     ledgerTbody.innerHTML = `
       <tr>
-        <td colspan="5" class="text-center text-muted py-6">ไม่มีรายการความเคลื่อนไหวบัญชี</td>
+        <td colspan="6" class="c-desc text-center text-muted py-6">ไม่มีรายการความเคลื่อนไหวบัญชี</td>
       </tr>
     `;
   } else {
@@ -1328,23 +1328,56 @@ window.openLedger = function(customerId) {
 
       const row = document.createElement('tr');
       row.innerHTML = `
-        <td style="vertical-align:top;">${formatThaiDate(t.date)}</td>
-        <td style="vertical-align:top;">
+        <td class="c-date" style="vertical-align:top;">${formatThaiDate(t.date)}</td>
+        <td class="c-desc" style="vertical-align:top;">
           ${descHtml}
         </td>
-        <td style="text-align: center; vertical-align:top; font-weight: 500;">
+        <td class="c-qty" style="text-align: center; vertical-align:top; font-weight: 500;">
           ${t.qty || '-'}
         </td>
-        <td style="text-align: right; vertical-align:top;">${earnCol}</td>
-        <td style="text-align: right; vertical-align:top;">${claimCol}</td>
-        <td style="text-align: center; vertical-align:top;">${statusHtml}</td>
+        <td class="c-earn${earnCol === '-' ? ' is-empty' : ''}" style="text-align: right; vertical-align:top;">${earnCol}</td>
+        <td class="c-claim${claimCol === '-' ? ' is-empty' : ''}" style="text-align: right; vertical-align:top;">${claimCol}</td>
+        <td class="c-status" style="text-align: center; vertical-align:top;">${statusHtml}</td>
       `;
       ledgerTbody.appendChild(row);
     });
   }
 
+  // แท็บ: เปิดมาที่ประวัติบัญชีเสมอ พร้อมจำนวนรายการ
+  const monthlyGroups = new Set(db.getSalesSummary(customerId).map(r => r.groupKey)).size;
+  document.getElementById('ledger-tab-history').innerHTML = `ประวัติบัญชี<span class="count">${txns.length}</span>`;
+  document.getElementById('ledger-tab-monthly').innerHTML = `การซื้อ & ของแถมรายเดือน<span class="count">${monthlyGroups} กลุ่ม</span>`;
+  switchLedgerTab('history');
+
   openModal('ledger-modal');
+  const scroller = document.getElementById('ledger-scroll');
+  if (scroller) scroller.scrollTop = 0;
+  updateLedgerStickyHeight();
 };
+
+function switchLedgerTab(tab) {
+  document.querySelectorAll('#ledger-modal .ledger-tab').forEach(b => b.classList.toggle('active', b.dataset.ledgerTab === tab));
+  document.getElementById('ledger-panel-history')?.classList.toggle('active', tab === 'history');
+  document.getElementById('ledger-panel-monthly')?.classList.toggle('active', tab === 'monthly');
+  const scroller = document.getElementById('ledger-scroll');
+  if (scroller) scroller.scrollTop = 0;
+}
+
+// ความสูงส่วนหัวที่ตรึงไว้ ใช้วางหัวตารางให้ค้างอยู่ใต้ส่วนหัวพอดี
+function updateLedgerStickyHeight() {
+  const sticky = document.getElementById('ledger-sticky');
+  const modal = document.getElementById('ledger-modal');
+  if (!sticky || !modal) return;
+  requestAnimationFrame(() => {
+    modal.style.setProperty('--ledger-sticky-h', `${sticky.offsetHeight}px`);
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const tabBtn = e.target.closest && e.target.closest('#ledger-modal .ledger-tab');
+  if (tabBtn) switchLedgerTab(tabBtn.dataset.ledgerTab);
+});
+window.addEventListener('resize', updateLedgerStickyHeight);
 
 // ==========================================
 // DROPDOWNS POPULATE & QUICK SEARCH
