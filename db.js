@@ -290,7 +290,9 @@ export async function syncFromCloud() {
     }
 
     saveDSRs(data.dsrs || []);
-    saveCustomers(data.customers || []);
+    // groupCode (LastGroupCode) มาจากการคำนวณโปรในเบราว์เซอร์ — ถ้าชีตยังไม่มีคอลัมน์นี้ ให้เก็บค่าเดิมในเครื่องไว้
+    const localGroup = new Map(getCustomers().map(c => [String(c.id), c.groupCode]));
+    saveCustomers((data.customers || []).map(c => (c.groupCode ? c : { ...c, groupCode: localGroup.get(String(c.id)) || '' })));
     saveLedger(data.ledger || []);
     saveClaims(data.claims || []);
     savePeriods(data.periods || []);
