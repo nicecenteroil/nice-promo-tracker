@@ -1023,6 +1023,26 @@ function populateCustomerDsrFilter() {
   }
 }
 
+// กลุ่มลูกค้าจาก LastGroupCode: MCO = MCO/BIKEPOINT, PCO = PCO/AUTOSERVIC, อื่นๆ = WHOLESALE/SPARE/OTHER
+const MCO_GROUP_CODES = new Set(['MCO', 'BIKEPOINT']);
+const PCO_GROUP_CODES = new Set(['PCO', 'AUTOSERVIC']);
+function customerGroupType(c) {
+  const g = String(c.groupCode || '').trim().toUpperCase();
+  if (MCO_GROUP_CODES.has(g)) return 'MCO';
+  if (PCO_GROUP_CODES.has(g)) return 'PCO';
+  return g ? 'OTHER' : '';
+}
+function customerGroupBadge(c, br) {
+  const t = customerGroupType(c);
+  const g = String(c.groupCode || '').trim().toUpperCase();
+  if (!t) return '';
+  const pre = br ? '<br>' : '';
+  const cls = br ? 'status-tag mt-1' : 'status-tag';
+  if (t === 'PCO') return `${pre}<span class="${cls} info" style="font-size: 10px; padding: 1px 4px; background-color: rgba(14, 165, 233, 0.08); color: var(--color-info); border: 1px solid rgba(14, 165, 233, 0.15)">PCO · ${g}</span>`;
+  if (t === 'MCO') return `${pre}<span class="${cls} warning" style="font-size: 10px; padding: 1px 4px; background-color: rgba(245, 158, 11, 0.08); color: var(--color-warning); border: 1px solid rgba(245, 158, 11, 0.15)">MCO · ${g}</span>`;
+  return `${pre}<span class="${cls}" style="font-size: 10px; padding: 1px 4px;">${g}</span>`;
+}
+
 // 2. Customer List Renderer with Segment, DSR & Budget Filters
 function renderCustomers() {
   populateCustomerDsrFilter();
@@ -1085,14 +1105,7 @@ function renderCustomers() {
     const matchesProvince = filterProvince === '' || c.province === filterProvince;
     
     // Filter Product Segment (PCO/MCO)
-    let matchesSegment = true;
-    if (filterSegment === 'PCO') {
-      matchesSegment = c.segment.includes('PCO') || c.segment === 'ทั้งคู่';
-    } else if (filterSegment === 'MCO') {
-      matchesSegment = c.segment.includes('MCO') || c.segment === 'ทั้งคู่';
-    } else if (filterSegment === 'both') {
-      matchesSegment = c.segment === 'ทั้งคู่';
-    }
+    const matchesSegment = filterSegment === '' || customerGroupType(c) === filterSegment;
 
     // Filter Zero Accumulated Budget
     let matchesZeroBudget = true;
@@ -1149,13 +1162,7 @@ function renderCustomers() {
 
     // Badge styling for customer segment
     let segmentBadge = '';
-    if (c.segment === 'ทั้งคู่') {
-      segmentBadge = `<br><span class="status-tag approved mt-1" style="font-size: 10px; padding: 1px 4px;">PCO & MCO</span>`;
-    } else if (c.segment.includes('PCO')) {
-      segmentBadge = `<br><span class="status-tag info mt-1" style="font-size: 10px; padding: 1px 4px; background-color: rgba(14, 165, 233, 0.08); color: var(--color-info); border: 1px solid rgba(14, 165, 233, 0.15)">PCO (รถยนต์)</span>`;
-    } else {
-      segmentBadge = `<br><span class="status-tag warning mt-1" style="font-size: 10px; padding: 1px 4px; background-color: rgba(245, 158, 11, 0.08); color: var(--color-warning); border: 1px solid rgba(245, 158, 11, 0.15)">MCO (มอไซค์)</span>`;
-    }
+    segmentBadge = customerGroupBadge(c, true);
 
     const row = document.createElement('tr');
     row.innerHTML = `
@@ -2453,13 +2460,7 @@ function renderDsrDetails() {
         const deliveryBadge = (hasPendingDelivery ? ` <span class="status-tag approved_delivery" style="font-size: 10px; padding: 1px 4px; margin-left:4px;">รอส่งมอบ</span>` : '') + goDeepBadge(c);
         
         let segmentBadge = '';
-        if (c.segment === 'ทั้งคู่') {
-          segmentBadge = `<span class="status-tag approved" style="font-size: 10px; padding: 1px 4px;">PCO & MCO</span>`;
-        } else if (c.segment.includes('PCO')) {
-          segmentBadge = `<span class="status-tag info" style="font-size: 10px; padding: 1px 4px; background-color: rgba(14, 165, 233, 0.08); color: var(--color-info); border: 1px solid rgba(14, 165, 233, 0.15)">PCO</span>`;
-        } else {
-          segmentBadge = `<span class="status-tag warning" style="font-size: 10px; padding: 1px 4px; background-color: rgba(245, 158, 11, 0.08); color: var(--color-warning); border: 1px solid rgba(245, 158, 11, 0.15)">MCO</span>`;
-        }
+        segmentBadge = customerGroupBadge(c, false);
 
         const row = document.createElement('tr');
         row.innerHTML = `

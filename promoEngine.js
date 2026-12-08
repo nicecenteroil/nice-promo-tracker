@@ -977,6 +977,7 @@ function evaluatePromotionsFromSalesRaw(rawRows, options = {}) {
         segment: segmentRaw,
         channel: getCustomerChannel(segmentRaw),
         segCode: getSegCode(segmentRaw),
+        groupCode: String(r.LastGroupCode || '').trim().toUpperCase(),
         ...resolveProgram(custId)
       });
     }
