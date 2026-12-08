@@ -484,6 +484,8 @@ export function getTransactions() {
  */
 export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 } = {}) {
   initDB();
+  // ดึง/คำนวณเฉพาะช่วงที่ยังเปิด: เริ่มจากต้นไตรมาสของงวดที่เปิดเก่าสุด (โปรรายไตรมาสต้องใช้ยอดทั้งไตรมาส)
+  startMonth = effectiveStartMonth(startMonth);
   notifySyncStatus('syncing', 'กำลังดึงข้อมูล sales_raw และคำนวณโปรโมชั่น (เริ่มเดือน 10)...');
 
   try {
@@ -572,7 +574,9 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
     savePromoAudit(keptAudit.concat(newAudit));
 
     // 4.1 สรุปการซื้อ/ของแถมรายเดือนแยกกลุ่มสินค้า (ข้อมูลจริงจาก sales_raw แทนที่ทั้งชุด)
-    saveSalesSummary(evalResult.salesSummary || []);
+    const closedMonths = closedSet;
+    saveSalesSummary(getSalesSummary().filter(x => closedMonths.has(String(x.periodKey)))
+      .concat((evalResult.salesSummary || []).filter(x => !closedMonths.has(String(x.periodKey)))));
 
     // 5. บันทึกขึ้น Google Sheets (ฝั่งเซิร์ฟเวอร์ตรวจงวดที่ปิดซ้ำอีกชั้น)
     const cloudRes = await postToCloud({
@@ -586,6 +590,9 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
     if (cloudRes && cloudRes.ok === false) {
       throw new Error(cloudRes.error || 'บันทึกผลคำนวณลง Google Sheets ไม่สำเร็จ');
     }
+    // งวดที่เลยวันที่ 10 ของเดือนถัดไป ถูกล็อกอัตโนมัติด้วยผลรอบนี้ -> ดึงสถานะงวด/ยอดล่าสุดกลับมา
+    const autoClosed = (cloudRes && cloudRes.autoClosed) || [];
+    if (autoClosed.length > 0) await syncFromCloud();
 
     const projectedCount = newAudit.filter(a => isQuarterKey(a.periodKey) && Number(a.netAccumulatedValue) !== 0).length;
     notifySyncStatus('synced', `คำนวณโปรโมชั่นสำเร็จ (ลงบัญชี ${autoLedgerEntries.length} รายการ, คาดการณ์รายไตรมาส ${projectedCount} รายการ)`);
@@ -595,7 +602,8 @@ export async function syncPromosFromSalesRaw({ csvText = null, startMonth = 10 }
       processedRowsCount: evalResult.processedRowsCount,
       excludedRowsCount: rawRows.length - salesRows.length,
       postedCount: autoLedgerEntries.length,
-      projectedCount
+      projectedCount,
+      autoClosed
     };
   } catch (err) {
     console.error('syncPromosFromSalesRaw error:', err);
@@ -984,6 +992,34 @@ export function addTransaction(txn) {
  * จะลงยอดโปรรายไตรมาสจาก PromoAudit เข้า Ledger ก่อนล็อก (ทำฝั่งเซิร์ฟเวอร์ทั้งหมด)
  * ควรกดคำนวณโปรล่าสุดก่อนปิดงวด
  */
+// วันที่ล็อกอัตโนมัติ = วันที่ 11 ของเดือนถัดไป (เช่น 2026-10 -> 2026-11-11)
+export function autoLockDateOf(periodKey) {
+  const [y, m] = String(periodKey).split('-').map(Number);
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  return `${ny}-${String(nm).padStart(2, '0')}-11`;
+}
+
+// เดือนเริ่มคำนวณ = ต้นไตรมาสของงวดที่ยังเปิดเก่าสุด (ไม่ต่ำกว่า startMonth)
+function effectiveStartMonth(startMonth) {
+  const firstOpen = getPeriods().find(p => p.status !== 'closed');
+  if (!firstOpen) return startMonth;
+  const m = Number(String(firstOpen.periodKey).split('-')[1] || startMonth);
+  const quarterStart = Math.floor((m - 1) / 3) * 3 + 1;
+  return Math.max(startMonth, quarterStart);
+}
+
+/**
+ * เปิดงวดที่ปิดล่าสุดใหม่ (กรณีแก้บิลย้อนหลัง) แล้วคำนวณใหม่
+ * ถ้าเลยวันที่ล็อกแล้ว ระบบจะล็อกกลับเองตอนคำนวณรอบนั้น
+ */
+export async function reopenPeriod(periodKey) {
+  const res = await postToCloud({ action: 'reopenPeriod', periodKey });
+  if (!res || res.ok === false) return { ok: false, error: res?.error || 'เปิดงวดใหม่ไม่สำเร็จ' };
+  await syncFromCloud();
+  return res;
+}
+
 export async function closePeriod(periodKey) {
   if (!getGasUrl()) {
     return { ok: false, error: 'ต้องเชื่อมต่อ Google Sheets ก่อนปิดงวด' };

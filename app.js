@@ -2158,18 +2158,40 @@ function renderPeriodsList() {
     return;
   }
   const firstOpen = periods.find(p => p.status !== 'closed');
+  const closedList = periods.filter(p => p.status === 'closed');
+  const lastClosed = closedList[closedList.length - 1];
+  const thDate = iso => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
+  };
   el.innerHTML = periods.map(p => {
     const closed = p.status === 'closed';
-    const closedInfo = closed && p.closedAt ? ` • ปิดเมื่อ ${new Date(p.closedAt).toLocaleString('th-TH')} โดย ${p.closedBy || '-'}` : '';
-    const btn = (!closed && firstOpen && firstOpen.periodKey === p.periodKey)
-      ? `<button class="btn btn-sm btn-primary" onclick="closePeriodFromUI('${p.periodKey}')">ปิดงวดนี้</button>`
-      : '';
+    const closedInfo = closed && p.closedAt ? ` • ปิดเมื่อ ${new Date(p.closedAt).toLocaleString('th-TH')} โดย ${escapeHtml(p.closedBy || '-')}` : '';
+    const lockInfo = !closed ? ` • ล็อกอัตโนมัติเมื่อกดคำนวณตั้งแต่ ${thDate(db.autoLockDateOf(p.periodKey))}` : '';
+    const noteInfo = p.note ? ` • ${escapeHtml(p.note)}` : '';
+    let btn = '';
+    if (!closed && firstOpen && firstOpen.periodKey === p.periodKey) {
+      btn = `<button class="btn btn-sm btn-primary" onclick="closePeriodFromUI('${p.periodKey}')">ปิดงวดนี้</button>`;
+    } else if (closed && lastClosed && lastClosed.periodKey === p.periodKey) {
+      btn = `<button class="btn btn-sm btn-secondary" onclick="reopenPeriodFromUI('${p.periodKey}')">เปิดงวดใหม่</button>`;
+    }
     return `<div class="flex-between" style="padding: 6px 0; border-bottom: 1px solid var(--border-color, rgba(128,128,128,0.2)); gap: 8px;">
-      <div><strong>${p.periodKey}</strong> <span class="status-tag ${closed ? 'approved' : 'pending'}">${closed ? 'ปิดแล้ว' : 'เปิดอยู่'}</span><span class="text-muted text-xs">${closedInfo}</span></div>
+      <div><strong>${p.periodKey}</strong> <span class="status-tag ${closed ? 'approved' : 'pending'}">${closed ? 'ปิดแล้ว' : 'เปิดอยู่'}</span><span class="text-muted text-xs">${closedInfo}${lockInfo}${noteInfo}</span></div>
       ${btn}
     </div>`;
   }).join('');
 }
+
+window.reopenPeriodFromUI = async function(periodKey) {
+  if (!confirm(`เปิดงวด ${periodKey} ใหม่?\n\nใช้เมื่อมีการแก้บิลย้อนหลังเท่านั้น หลังเปิดให้กดคำนวณโปร ระบบจะคำนวณเดือนนี้ใหม่ และถ้าเลยวันที่ 10 ของเดือนถัดไปแล้วจะล็อกกลับเองในรอบนั้น`)) return;
+  const res = await db.reopenPeriod(periodKey);
+  if (res.ok) {
+    showToast('เปิดงวดใหม่แล้ว', `งวด ${periodKey} — กดคำนวณโปรเพื่ออัปเดตยอด`, 'success');
+  } else {
+    showToast('เปิดงวดไม่สำเร็จ', res.error || '', 'error');
+  }
+  refreshAllActiveViews();
+};
 
 window.closePeriodFromUI = async function(periodKey) {
   if (!confirm(`ปิดงวด ${periodKey}?\n\nระบบจะคำนวณโปรจาก sales_raw ล่าสุดก่อน แล้วล็อกยอดค้างแถมของงวดนี้ (แก้ภายหลังได้ด้วยรายการปรับยอดเท่านั้น)`)) return;
@@ -2773,6 +2795,9 @@ async function handleSyncSalesRawClick() {
       `ประมวลผล ${res.processedRowsCount.toLocaleString('th-TH')} แถว • พบรายการเข้าเกณฑ์โปรฯ ${res.auditRecords.length} รายการ (สร้างยอดสะสม ${res.autoTransactions.length} รายการ)`,
       'success'
     );
+    if (res.autoClosed && res.autoClosed.length > 0) {
+      showToast('ล็อกงวดอัตโนมัติ', `งวด ${res.autoClosed.map(x => x.periodKey).join(', ')} เลยวันที่ 10 ของเดือนถัดไปแล้ว ล็อกยอดด้วยผลคำนวณรอบนี้`, 'info');
+    }
     renderPromoAuditTab();
     renderDashboard();
     renderCustomers();
