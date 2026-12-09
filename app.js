@@ -606,9 +606,12 @@ function setupEventListeners() {
   sidebarNavItems.forEach(item => {
     item.addEventListener('click', () => {
       const tabId = item.getAttribute('data-tab');
+      if (!tabId) return;
       switchTab(tabId);
+      closeMobileSheet();
     });
   });
+  setupMobileNav();
 
   // Theme Toggle Handler
   themeToggleBtn.addEventListener('click', toggleTheme);
@@ -3007,4 +3010,24 @@ function renderPromoAuditTab() {
       </tr>
     `;
   }).join('');
+}
+
+
+// ==========================================
+// มือถือ: แถบเมนูล่างจอ + แผงเมนูเลื่อนขึ้น + พับตัวกรอง
+// ==========================================
+function closeMobileSheet() {
+  document.body.classList.remove('mobile-sheet-open');
+}
+
+function setupMobileNav() {
+  document.getElementById('nav-more')?.addEventListener('click', () => {
+    document.body.classList.toggle('mobile-sheet-open');
+  });
+  document.getElementById('mobile-sheet-backdrop')?.addEventListener('click', closeMobileSheet);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMobileSheet(); });
+  document.getElementById('btn-mobile-filters')?.addEventListener('click', () => {
+    document.querySelector('#customers-tab .filter-bar-custom')?.classList.toggle('filters-open');
+  });
+  window.addEventListener('resize', () => { if (window.innerWidth > 768) closeMobileSheet(); });
 }

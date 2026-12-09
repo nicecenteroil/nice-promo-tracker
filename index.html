@@ -37,7 +37,9 @@
   <div class="app-container">
     
     <!-- Sidebar Navigation -->
+    <div class="mobile-sheet-backdrop" id="mobile-sheet-backdrop"></div>
     <aside class="sidebar">
+      <div class="sheet-handle"></div>
       <div class="brand">
         <div class="brand-logo">
           <span class="logo-text-red">Castrol</span>
@@ -58,19 +60,19 @@
       <nav class="nav-menu">
         <button class="nav-item" data-tab="my-shops" id="nav-my-shops" style="display:none;">
           <i data-lucide="piggy-bank"></i>
-          <span>ร้านสะสมของฉัน</span>
+          <span>ร้านสะสมของฉัน</span><span class="nav-short">ร้านสะสม</span>
         </button>
         <button class="nav-item active" data-tab="dashboard" id="nav-dashboard">
           <i data-lucide="layout-dashboard"></i>
-          <span>แผงควบคุม (Dashboard)</span>
+          <span>แผงควบคุม (Dashboard)</span><span class="nav-short">ภาพรวม</span>
         </button>
         <button class="nav-item" data-tab="customers" id="nav-customers">
           <i data-lucide="users"></i>
-          <span>ลูกค้า & สมุดบัญชี</span>
+          <span>ลูกค้า & สมุดบัญชี</span><span class="nav-short">ลูกค้า</span>
         </button>
         <button class="nav-item" data-tab="dsrs" id="nav-dsrs">
           <i data-lucide="contact-2"></i>
-          <span>ยอดตามราย DSR</span>
+          <span>ยอดตามราย DSR</span><span class="nav-short">DSR</span>
         </button>
         <button class="nav-item" data-tab="promo-calc" id="nav-promo-calc">
           <i data-lucide="calculator"></i>
@@ -79,12 +81,17 @@
         <!-- Removed separate Earn/Claim sidebar tabs as they are now row action modals -->
         <button class="nav-item" data-tab="approval" id="nav-approval">
           <i data-lucide="check-square"></i>
-          <span>ตรวจสอบบิล & อนุมัติ</span>
+          <span>ตรวจสอบบิล & อนุมัติ</span><span class="nav-short">อนุมัติ</span>
           <span class="badge" id="approval-badge" style="display:none;">0</span>
         </button>
         <button class="nav-item" data-tab="settings" id="nav-settings">
           <i data-lucide="settings"></i>
           <span>ตั้งค่าระบบ (Backup)</span>
+        </button>
+        <!-- มือถือ: ปุ่มเปิดเมนูทั้งหมด (แสดงเฉพาะจอเล็ก) -->
+        <button class="nav-item nav-more" id="nav-more" type="button" aria-label="เปิดเมนู">
+          <i data-lucide="menu"></i>
+          <span class="nav-short">เมนู</span>
         </button>
       </nav>
 
@@ -240,6 +247,9 @@
               <i data-lucide="search"></i>
               <input type="text" id="customer-search-input" placeholder="ค้นหาชื่อร้านค้า หรือ จังหวัด...">
             </div>
+            <button type="button" class="btn btn-sm btn-secondary mobile-filter-toggle" id="btn-mobile-filters">
+              <i data-lucide="sliders-horizontal" style="width:14px;height:14px;"></i> ตัวกรอง
+            </button>
             
             <div class="filter-group">
               <label for="filter-province">จังหวัด:</label>
