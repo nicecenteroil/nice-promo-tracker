@@ -2783,3 +2783,91 @@ textarea:focus {
     flex: 1;
   }
 }
+
+/* ==========================================
+   MOBILE: ตารางลูกค้า 3 คอลัมน์ (ร้าน / จังหวัด / ยอด) กดแถวเปิดสมุดบัญชี
+   ========================================== */
+#customers-table .m-only {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  #customers-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #customers-table th,
+  #customers-table td {
+    padding: 9px 8px;
+    vertical-align: top;
+    white-space: normal;
+  }
+
+  /* ซ่อน: รหัส(แยก), DSR, สะสม, ใช้ไป, คงเหลือ, ปุ่ม */
+  #customers-table thead th:nth-child(1),
+  #customers-table thead th:nth-child(4),
+  #customers-table thead th:nth-child(5),
+  #customers-table thead th:nth-child(6),
+  #customers-table thead th:nth-child(7),
+  #customers-table thead th:nth-child(9),
+  #customers-table tr.cust-row > td:nth-child(1),
+  #customers-table tr.cust-row > td:nth-child(4),
+  #customers-table tr.cust-row > td:nth-child(5),
+  #customers-table tr.cust-row > td:nth-child(6),
+  #customers-table tr.cust-row > td:nth-child(7),
+  #customers-table tr.cust-row > td.c-act,
+  #customers-table .d-only {
+    display: none;
+  }
+
+  #customers-table thead th.m-only,
+  #customers-table td.m-only {
+    display: table-cell;
+  }
+
+  #customers-table thead th:nth-child(2) {
+    width: 42%;
+  }
+
+  #customers-table thead th:nth-child(3) {
+    width: 25%;
+  }
+
+  #customers-table td.c-name .m-only {
+    display: block;
+  }
+
+  #customers-table td.c-name .font-semibold {
+    display: block;
+    line-height: 1.35;
+  }
+
+  #customers-table td.c-name .status-tag {
+    margin-left: 0 !important;
+    margin-right: 4px;
+    margin-top: 3px;
+    display: inline-block;
+  }
+
+  #customers-table .m-money {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  #customers-table .m-money span:first-child {
+    color: var(--text-muted);
+  }
+
+  #customers-table tr.cust-row {
+    cursor: pointer;
+  }
+
+  #customers-table tr.cust-row:active td {
+    background-color: rgba(18, 124, 54, 0.12);
+  }
+}

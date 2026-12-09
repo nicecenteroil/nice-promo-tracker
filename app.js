@@ -1172,7 +1172,7 @@ function renderCustomers() {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="8" class="text-center text-muted py-8">
+        <td colspan="9" class="text-center text-muted py-8">
           ไม่พบข้อมูลร้านค้าตามเงื่อนไขที่เลือก
         </td>
       </tr>
@@ -1196,22 +1196,33 @@ function renderCustomers() {
     segmentBadge = customerGroupBadge(c, true);
 
     const row = document.createElement('tr');
+    row.className = 'cust-row';
+    const fmtB = n => Math.round(n).toLocaleString('th-TH');
     row.innerHTML = `
-      <td><strong>${c.id}</strong></td>
-      <td><span class="font-semibold">${c.name}</span>${deliveryBadge}<br><span class="text-muted text-xs">${c.address || ''}</span></td>
-      <td><span class="tag-province">${c.province}</span>${segmentBadge}</td>
+      <td class="c-id"><strong>${c.id}</strong></td>
+      <td class="c-name"><span class="m-only text-muted text-xs">${c.id}</span><span class="font-semibold">${c.name}</span>${deliveryBadge}<br class="d-only"><span class="text-muted text-xs d-only">${c.address || ''}</span></td>
+      <td class="c-prov"><span class="tag-province">${c.province}</span>${segmentBadge}</td>
       <td>${dsrName}</td>
       <td style="font-weight:600;">${Math.round(stats.accumulated).toLocaleString('th-TH')} ฿</td>
       <td class="text-success" style="font-weight:600;">${Math.round(stats.claimed).toLocaleString('th-TH')} ฿</td>
       <td class="${remainingClass}" style="font-weight:700;">${Math.round(stats.remaining).toLocaleString('th-TH')} ฿</td>
-      <td>
+      <td class="c-money m-only">
+        <div class="m-money"><span>สะสม</span><span>${fmtB(stats.accumulated)}</span></div>
+        <div class="m-money"><span>ใช้ไป</span><span class="text-success">${fmtB(stats.claimed)}</span></div>
+        <div class="m-money"><span>คงเหลือ</span><span class="${remainingClass}" style="font-weight:700;">${fmtB(stats.remaining)}</span></div>
+      </td>
+      <td class="c-act">
         <div class="action-btn-group">
-          <button class="btn btn-sm btn-secondary" onclick="openLedger('${c.id}')">
+          <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); openLedger('${c.id}')">
             <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
           </button>
         </div>
       </td>
     `;
+    // มือถือ: กดทั้งแถวเพื่อเปิดสมุดบัญชี
+    row.addEventListener('click', () => {
+      if (window.matchMedia('(max-width: 768px)').matches) openLedger(c.id);
+    });
     tbody.appendChild(row);
   });
 
