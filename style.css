@@ -3413,3 +3413,46 @@ html.app-booting .app-container {
     padding: 0;
   }
 }
+
+/* ==========================================
+   MOBILE: ตัวอักษรในช่องกรอก 16px กัน Safari ซูมเข้าเองตอนกดพิมพ์
+   (iOS ซูมอัตโนมัติทุกครั้งที่ช่องกรอกเล็กกว่า 16px)
+   ========================================== */
+@media (max-width: 768px) {
+  input[type="text"],
+  input[type="number"],
+  input[type="date"],
+  input[type="search"],
+  input[type="tel"],
+  input[type="email"],
+  input[type="password"],
+  input:not([type]),
+  input[type="url"],
+  select,
+  textarea,
+  .search-box input,
+  .filter-group select,
+  .role-select-dropdown {
+    /* ต้องเป็น !important เพราะหลายช่องมีกฎเฉพาะของตัวเองที่ตั้งไว้ 13px */
+    font-size: 16px !important;
+  }
+
+  /* ลดระยะขอบในช่อง ให้ความสูงเท่าเดิมหลังตัวอักษรใหญ่ขึ้น */
+  input[type="text"],
+  input[type="number"],
+  input[type="date"],
+  input[type="search"],
+  input[type="tel"],
+  input[type="email"],
+  input[type="password"],
+  input:not([type]),
+  input[type="url"],
+  select,
+  textarea {
+    padding: 10px 14px;
+  }
+
+  .filter-group select {
+    padding: 7px 10px;
+  }
+}
