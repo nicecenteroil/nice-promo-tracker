@@ -300,35 +300,36 @@ function renderMyShops() {
     const target = Number(en.targetAmount || 0);
     const pct = target > 0 ? Math.max(0, Math.min(100, Math.round(st.availableToClaim / target * 100))) : 0;
     const balClass = st.availableToClaim < 0 ? 'text-danger' : 'text-primary';
+    const open = expandedShopId === String(c.id);
     return `
-      <div class="shop-card">
-        <div class="flex-between" style="gap:8px;">
-          <div>
-            <div class="shop-name">${escapeHtml(c.name)}</div>
-            <div class="text-muted text-xs">${escapeHtml(c.id)} • ${escapeHtml(c.province || '')}${goDeepBadge(c)}</div>
+      <div class="shop-row${open ? ' is-open' : ''}">
+        <button type="button" class="shop-row-head" onclick="toggleShopRow('${escapeAttr(c.id)}')">
+          <span class="shop-row-main">
+            <span class="shop-name">${escapeHtml(c.name)}${goDeepBadge(c)}</span>
+            <span class="text-muted text-xs">${escapeHtml(c.id)} • ${escapeHtml(c.province || '')}${en.wishItem ? ` • 🎯 ${escapeHtml(en.wishItem)}` : ''}</span>
+          </span>
+          <span class="shop-row-amt ${balClass}">${st.availableToClaim.toLocaleString('th-TH')} ฿</span>
+        </button>
+        ${open ? `
+        <div class="shop-row-body">
+          <div class="shop-kv"><span>ยอดที่ยังเบิกได้</span><b class="${balClass}">${st.availableToClaim.toLocaleString('th-TH')} ฿</b></div>
+          ${st.pendingClaim ? `<div class="shop-kv"><span>รออนุมัติ</span><span class="text-warning">${st.pendingClaim.toLocaleString('th-TH')} ฿</span></div>` : ''}
+          ${st.projected ? `<div class="shop-kv"><span>คาดการณ์ Q4 (ยังเบิกไม่ได้)</span><span>${st.projected.toLocaleString('th-TH')} ฿</span></div>` : ''}
+          ${en.wishItem || target ? `
+            <div class="shop-kv"><span>🎯 ${escapeHtml(en.wishItem || 'เป้าหมาย')}</span><span>${target ? `${target.toLocaleString('th-TH')} ฿ (${pct}%)` : ''}</span></div>
+            ${target ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}` : ''}
+          <div class="card-actions">
+            <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${escapeAttr(c.id)}')">
+              <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
+            </button>
+            <button class="btn btn-sm btn-secondary" onclick="openLedger('${escapeAttr(c.id)}')">
+              <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
+            </button>
+            <button class="btn btn-sm btn-secondary" onclick="openEnrollModal('${escapeAttr(en.id)}')">
+              <i data-lucide="pencil" style="width:12px;height:12px;"></i> แก้ไข
+            </button>
           </div>
-          <button class="btn btn-sm btn-secondary" title="แก้ของที่อยากได้" onclick="openEnrollModal('${escapeAttr(en.id)}')"><i data-lucide="pencil" style="width:12px;height:12px;"></i></button>
-        </div>
-        <div>
-          <span class="text-muted text-xs">ยอดที่ยังเบิกได้</span>
-          <div class="shop-balance ${balClass}">${st.availableToClaim.toLocaleString('th-TH')} ฿</div>
-          ${st.pendingClaim ? `<div class="text-warning text-xs">รออนุมัติ ${st.pendingClaim.toLocaleString('th-TH')} ฿</div>` : ''}
-          ${st.projected ? `<div class="text-muted text-xs">คาดการณ์ Q4 (ยังเบิกไม่ได้) ${st.projected.toLocaleString('th-TH')} ฿</div>` : ''}
-        </div>
-        ${en.wishItem || target ? `
-          <div class="wish">🎯 ${escapeHtml(en.wishItem || 'เป้าหมาย')}${target ? ` • ${target.toLocaleString('th-TH')} ฿ (${pct}%)` : ''}</div>
-          ${target ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}` : ''}
-        <div class="card-actions">
-          <button class="btn btn-sm btn-primary" style="background-color: var(--color-info); border-color: var(--color-info);" onclick="openClaimModal('${escapeAttr(c.id)}')">
-            <i data-lucide="gift" style="width:12px;height:12px;"></i> เบิกของแถม
-          </button>
-          <button class="btn btn-sm btn-secondary" onclick="openLedger('${escapeAttr(c.id)}')">
-            <i data-lucide="book-open" style="width:12px;height:12px;"></i> สมุดบัญชี
-          </button>
-          <button class="btn btn-sm btn-secondary" onclick="removeEnrollmentFromUI('${escapeAttr(en.id)}', '${escapeAttr(c.name)}')">
-            <i data-lucide="x" style="width:12px;height:12px;"></i> เอาออก
-          </button>
-        </div>
+        </div>` : ''}
       </div>`;
   });
 
@@ -343,36 +344,62 @@ function renderMyShops() {
       <div class="summary-chip"><span class="lbl">รออนุมัติ</span><span class="val text-warning">${Math.round(totalPending).toLocaleString('th-TH')} ฿</span></div>`;
   }
 
-  // ของแถมที่ต้องส่งมอบ (เขตนี้): รอส่งมอบ + ที่ส่งมอบแล้วภายใน 30 วัน
-  const pendingEl = document.getElementById('my-shops-pending-deliveries');
-  if (pendingEl) {
-    const mineClaim = t => t.type === 'claim' && String(customers.get(String(t.customerId))?.dsrId) === String(currentRole);
-    const all = db.getTransactions().filter(mineClaim);
-    const pend = all.filter(t => t.status === 'approved_delivery')
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    const cutoff = new Date(Date.now() - DELIVERED_VISIBLE_DAYS * 86400000).toISOString().slice(0, 10);
-    const done = all.filter(t => t.status === 'delivered' && String(t.deliveryDate || '') >= cutoff)
-      .sort((a, b) => String(b.deliveryDate).localeCompare(String(a.deliveryDate)));
-
-    const line = (t, right) => `
-      <div class="delivery-row">
-        <div><strong>${escapeHtml(customers.get(String(t.customerId))?.name || t.customerId)}</strong><br>
-          <span class="text-muted text-xs">${escapeHtml(t.description || '')} • ${Number(t.promoVal || 0).toLocaleString('th-TH')} ฿</span></div>
-        ${right}
-      </div>`;
-
-    let html = pend.length
-      ? pend.map(t => line(t, `<button class="btn btn-sm btn-success" onclick="openDeliveryModal('${escapeAttr(t.id)}')"><i data-lucide="camera" style="width:12px;height:12px;"></i> รอส่งมอบ</button>`)).join('')
-      : '<p class="text-muted text-sm">ไม่มีของรอส่งมอบ</p>';
-
-    if (done.length) {
-      html += `<div class="delivery-divider">ส่งมอบแล้ว (${DELIVERED_VISIBLE_DAYS} วันล่าสุด)</div>`
-        + done.map(t => line(t, `<div class="delivery-done">${deliveredTag(t)}${t.deliveryDate ? `<span class="text-muted text-xs">${formatThaiDate(t.deliveryDate)}</span>` : ''}</div>`)).join('');
-    }
-    pendingEl.innerHTML = html;
-  }
-
   if (window.lucide) window.lucide.createIcons();
+}
+
+
+// ร้านที่กางรายละเอียดอยู่ในหน้าร้านสะสม (กางได้ทีละร้าน)
+let expandedShopId = '';
+
+window.toggleShopRow = function(customerId) {
+  expandedShopId = expandedShopId === String(customerId) ? '' : String(customerId);
+  renderMyShops();
+};
+
+// ของแถมที่ต้องส่งมอบ (เขตนี้): รอส่งมอบ + ที่ส่งมอบแล้วภายใน N วัน
+function renderMyDeliveries() {
+  const pendingEl = document.getElementById('my-shops-pending-deliveries');
+  if (!pendingEl) return;
+  const customers = new Map(db.getCustomers().map(c => [String(c.id), c]));
+  const mineClaim = t => t.type === 'claim' && String(customers.get(String(t.customerId))?.dsrId) === String(currentRole);
+  const all = db.getTransactions().filter(mineClaim);
+  const pend = all.filter(t => t.status === 'approved_delivery')
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const cutoff = new Date(Date.now() - DELIVERED_VISIBLE_DAYS * 86400000).toISOString().slice(0, 10);
+  const done = all.filter(t => t.status === 'delivered' && String(t.deliveryDate || '') >= cutoff)
+    .sort((a, b) => String(b.deliveryDate).localeCompare(String(a.deliveryDate)));
+
+  const line = (t, right) => `
+    <div class="delivery-row">
+      <div><strong>${escapeHtml(customers.get(String(t.customerId))?.name || t.customerId)}</strong><br>
+        <span class="text-muted text-xs">${escapeHtml(t.description || '')} • ${Number(t.promoVal || 0).toLocaleString('th-TH')} ฿</span></div>
+      ${right}
+    </div>`;
+
+  let html = pend.length
+    ? pend.map(t => line(t, `<button class="btn btn-sm btn-success" onclick="openDeliveryModal('${escapeAttr(t.id)}')"><i data-lucide="camera" style="width:12px;height:12px;"></i> รอส่งมอบ</button>`)).join('')
+    : '<p class="text-muted text-sm">ไม่มีของรอส่งมอบ</p>';
+
+  if (done.length) {
+    html += `<div class="delivery-divider">ส่งมอบแล้ว (${DELIVERED_VISIBLE_DAYS} วันล่าสุด)</div>`
+      + done.map(t => line(t, `<div class="delivery-done">${deliveredTag(t)}${t.deliveryDate ? `<span class="text-muted text-xs">${formatThaiDate(t.deliveryDate)}</span>` : ''}</div>`)).join('');
+  }
+  pendingEl.innerHTML = html;
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function myPendingDeliveryCount() {
+  const customers = new Map(db.getCustomers().map(c => [String(c.id), c]));
+  return db.getTransactions().filter(t => t.type === 'claim' && t.status === 'approved_delivery'
+    && String(customers.get(String(t.customerId))?.dsrId) === String(currentRole)).length;
+}
+
+function updateDeliveriesBadgeCount() {
+  const badge = document.getElementById('deliveries-badge');
+  if (!badge) return;
+  const n = myPendingDeliveryCount();
+  badge.style.display = n > 0 ? 'inline-block' : 'none';
+  badge.innerText = n;
 }
 
 window.openEnrollModal = function(editId) {
@@ -509,6 +536,7 @@ function refreshAllActiveViews() {
   populateRoleSelect();
   if (currentTab === 'my-shops') renderMyShops();
   updateApprovalBadgeCount();
+  updateDeliveriesBadgeCount();
   switchTab(currentTab);
 }
 
@@ -530,6 +558,7 @@ function applyRolePermissions(role) {
   const navCustomers = document.getElementById('nav-customers');
   const navPromoCalc = document.getElementById('nav-promo-calc');
   const navMyShops = document.getElementById('nav-my-shops');
+  const navDeliveries = document.getElementById('nav-deliveries');
   const dashToApprovalBtn = document.getElementById('dashboard-to-approval-btn');
 
   // ทีมขายเข้าได้แค่มุมมองเซลล์ (Apps Script ตรวจสิทธิ์ซ้ำอีกชั้น)
@@ -539,6 +568,8 @@ function applyRolePermissions(role) {
   }
   const isDsr = role !== 'admin';
   if (navMyShops) navMyShops.style.display = isDsr ? 'flex' : 'none';
+  if (navDeliveries) navDeliveries.style.display = isDsr ? 'flex' : 'none';
+  if (isDsr) updateDeliveriesBadgeCount();
   if (navCustomers) navCustomers.style.display = isDsr ? 'none' : 'flex';
   if (navPromoCalc) navPromoCalc.style.display = isDsr ? 'none' : 'flex';
   
@@ -573,7 +604,7 @@ function applyRolePermissions(role) {
     if (navApproval) navApproval.style.display = 'flex';
     if (navSettings) navSettings.style.display = 'flex';
     if (dashToApprovalBtn) dashToApprovalBtn.style.display = 'inline-flex';
-    if (currentTab === 'my-shops') switchTab('dashboard');
+    if (currentTab === 'my-shops' || currentTab === 'deliveries') switchTab('dashboard');
   }
 }
 
@@ -923,6 +954,11 @@ window.switchTab = function(tabId) {
       pageTitleEl.innerText = 'ร้านสะสมของฉัน';
       pageSubtitleEl.innerText = 'ร้านที่เลือกใช้เงินสะสม (ค้างแถม) แลกซื้อของให้ลูกค้า';
       renderMyShops();
+      break;
+    case 'deliveries':
+      pageTitleEl.innerText = 'ของแถมที่ต้องส่งมอบ';
+      pageSubtitleEl.innerText = 'ของที่อนุมัติแล้ว รอนำไปส่งมอบให้ลูกค้า';
+      renderMyDeliveries();
       break;
     case 'customers':
       pageTitleEl.innerText = 'ภาพรวมร้านค้า & สมุดบัญชี';
@@ -2027,6 +2063,7 @@ function handleDeliveryFormSubmit(e) {
     showToast('ยืนยันสำเร็จ', 'บันทึกภาพถ่ายการส่งมอบของแถมสมบูรณ์ ปิดจบรายการเรียบร้อย', 'success');
     closeModal('delivery-upload-modal');
     renderPendingDeliveries();
+    renderMyDeliveries();
     refreshAllActiveViews();
   } else {
     showToast('เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกการส่งมอบได้', 'error');

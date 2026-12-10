@@ -11,7 +11,7 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Core stylesheet -->
-  <link rel="stylesheet" href="style.css?v=20261210f">
+  <link rel="stylesheet" href="style.css?v=20261210h">
 </head>
 <body class="dark-theme">
   <!-- ใช้ธีมที่เลือกไว้ทันที ก่อนหน้าเว็บขึ้นจอ (กันจอกระพริบ) -->
@@ -75,6 +75,11 @@
         <button class="nav-item" data-tab="my-shops" id="nav-my-shops" style="display:none;">
           <i data-lucide="piggy-bank"></i>
           <span>ร้านสะสมของฉัน</span><span class="nav-short">ร้านสะสม</span>
+        </button>
+        <button class="nav-item" data-tab="deliveries" id="nav-deliveries" style="display:none;">
+          <i data-lucide="truck"></i>
+          <span>ของแถมที่ต้องส่งมอบ</span><span class="nav-short">ส่งมอบ</span>
+          <span class="badge" id="deliveries-badge" style="display:none;">0</span>
         </button>
         <button class="nav-item active" data-tab="dashboard" id="nav-dashboard">
           <i data-lucide="layout-dashboard"></i>
@@ -243,8 +248,11 @@
           </div>
           <div id="my-shops-summary" class="my-shops-summary"></div>
           <div id="my-shops-list" class="my-shops-list"></div>
+        </section>
 
-          <div class="panel" style="margin-top: 20px;">
+        <!-- DELIVERIES TAB (ทีมขาย: ของแถมที่ต้องส่งมอบให้ลูกค้า) -->
+        <section id="deliveries-tab" class="tab-content">
+          <div class="panel">
             <div class="panel-header">
               <h2><i data-lucide="truck"></i> ของแถมที่ต้องส่งมอบ</h2>
             </div>
@@ -1443,6 +1451,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Javascript entry point -->
-  <script type="module" src="app.js?v=20261210g"></script>
+  <script type="module" src="app.js?v=20261210h"></script>
 </body>
 </html>
