@@ -343,19 +343,33 @@ function renderMyShops() {
       <div class="summary-chip"><span class="lbl">รออนุมัติ</span><span class="val text-warning">${Math.round(totalPending).toLocaleString('th-TH')} ฿</span></div>`;
   }
 
-  // ของที่อนุมัติแล้ว รอส่งมอบ (เขตนี้)
+  // ของแถมที่ต้องส่งมอบ (เขตนี้): รอส่งมอบ + ที่ส่งมอบแล้วภายใน 30 วัน
   const pendingEl = document.getElementById('my-shops-pending-deliveries');
   if (pendingEl) {
-    const pend = db.getTransactions().filter(t => t.type === 'claim' && t.status === 'approved_delivery' &&
-      String(customers.get(String(t.customerId))?.dsrId) === String(currentRole));
-    pendingEl.innerHTML = pend.length
-      ? pend.map(t => `
-          <div class="flex-between" style="padding:8px 0; border-bottom:1px solid var(--border-color); gap:8px;">
-            <div><strong>${escapeHtml(customers.get(String(t.customerId))?.name || t.customerId)}</strong><br>
-              <span class="text-muted text-xs">${escapeHtml(t.description || '')} • ${Number(t.promoVal || 0).toLocaleString('th-TH')} ฿</span></div>
-            <button class="btn btn-sm btn-success" onclick="openDeliveryModal('${escapeAttr(t.id)}')"><i data-lucide="camera" style="width:12px;height:12px;"></i> ส่งมอบแล้ว</button>
-          </div>`).join('')
+    const mineClaim = t => t.type === 'claim' && String(customers.get(String(t.customerId))?.dsrId) === String(currentRole);
+    const all = db.getTransactions().filter(mineClaim);
+    const pend = all.filter(t => t.status === 'approved_delivery')
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const cutoff = new Date(Date.now() - DELIVERED_VISIBLE_DAYS * 86400000).toISOString().slice(0, 10);
+    const done = all.filter(t => t.status === 'delivered' && String(t.deliveryDate || '') >= cutoff)
+      .sort((a, b) => String(b.deliveryDate).localeCompare(String(a.deliveryDate)));
+
+    const line = (t, right) => `
+      <div class="delivery-row">
+        <div><strong>${escapeHtml(customers.get(String(t.customerId))?.name || t.customerId)}</strong><br>
+          <span class="text-muted text-xs">${escapeHtml(t.description || '')} • ${Number(t.promoVal || 0).toLocaleString('th-TH')} ฿</span></div>
+        ${right}
+      </div>`;
+
+    let html = pend.length
+      ? pend.map(t => line(t, `<button class="btn btn-sm btn-success" onclick="openDeliveryModal('${escapeAttr(t.id)}')"><i data-lucide="camera" style="width:12px;height:12px;"></i> รอส่งมอบ</button>`)).join('')
       : '<p class="text-muted text-sm">ไม่มีของรอส่งมอบ</p>';
+
+    if (done.length) {
+      html += `<div class="delivery-divider">ส่งมอบแล้ว (${DELIVERED_VISIBLE_DAYS} วันล่าสุด)</div>`
+        + done.map(t => line(t, `<div class="delivery-done">${deliveredTag(t)}${t.deliveryDate ? `<span class="text-muted text-xs">${formatThaiDate(t.deliveryDate)}</span>` : ''}</div>`)).join('');
+    }
+    pendingEl.innerHTML = html;
   }
 
   if (window.lucide) window.lucide.createIcons();
@@ -1360,9 +1374,9 @@ window.openLedger = function(customerId) {
         if (t.status === 'voided') {
           statusHtml = `<span class="status-tag rejected">ลบแล้ว</span>`;
         } else if (t.status === 'approved_delivery') {
-          statusHtml = `<span class="status-tag approved_delivery">อนุมัติแล้ว/รอส่งมอบ</span>`;
+          statusHtml = photoTag('approved_delivery', 'อนุมัติแล้ว/รอส่งมอบ', t.receiptUrl, `ใบเสร็จจัดซื้อ: ${t.description}`);
         } else if (t.status === 'delivered') {
-          statusHtml = `<span class="status-tag delivered">ส่งมอบสำเร็จ</span>`;
+          statusHtml = deliveredTag(t);
         } else if (t.status === 'pending') {
           statusHtml = `<span class="status-tag pending">รอตรวจบิล</span>`;
         } else if (t.status === 'rejected') {
@@ -1930,6 +1944,19 @@ function renderPendingDeliveries() {
   }
 }
 
+// จำนวนวันที่ให้รายการ "ส่งมอบแล้ว" ค้างอยู่ในหน้าร้านสะสมของเซลล์
+const DELIVERED_VISIBLE_DAYS = 30;
+
+// ป้ายสถานะที่กดดูรูปได้ (ถ้าไม่มีรูปก็เป็นป้ายธรรมดา)
+function photoTag(cls, label, url, title) {
+  if (!url) return `<span class="status-tag ${cls}">${label}</span>`;
+  return `<button type="button" class="status-tag ${cls} status-tag-photo" title="กดดูรูป" onclick="event.stopPropagation(); openLightbox('${escapeAttr(url)}', '${escapeAttr(title)}')">${label} <i data-lucide="image" style="width:11px;height:11px;"></i></button>`;
+}
+
+function deliveredTag(t) {
+  return photoTag('delivered', 'ส่งมอบแล้ว', t.deliveryPhotoUrl, `ภาพส่งมอบของแถม: ${t.description}`);
+}
+
 window.openDeliveryModal = function(txnId) {
   const txn = db.getTransactions().find(t => t.id === txnId);
   const custName = db.getCustomers().find(c => c.id === txn?.customerId)?.name || '';
@@ -2000,7 +2027,7 @@ function handleDeliveryFormSubmit(e) {
     showToast('ยืนยันสำเร็จ', 'บันทึกภาพถ่ายการส่งมอบของแถมสมบูรณ์ ปิดจบรายการเรียบร้อย', 'success');
     closeModal('delivery-upload-modal');
     renderPendingDeliveries();
-    renderDashboard();
+    refreshAllActiveViews();
   } else {
     showToast('เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกการส่งมอบได้', 'error');
   }

@@ -3192,3 +3192,52 @@ html.app-booting .app-container {
 #claim-admin-modal {
   z-index: 120;
 }
+
+
+/* ป้ายสถานะที่กดดูรูปได้ + รายการส่งมอบในหน้าร้านสะสม */
+.status-tag-photo {
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.status-tag-photo:hover {
+  filter: brightness(1.15);
+}
+
+.delivery-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.delivery-done {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.status-tag-photo {
+  white-space: nowrap;
+}
+
+.delivery-divider {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
