@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="th" class="app-booting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,9 +11,23 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Core stylesheet -->
-  <link rel="stylesheet" href="style.css?v=20261210a">
+  <link rel="stylesheet" href="style.css?v=20261210c">
 </head>
 <body class="dark-theme">
+  <!-- ใช้ธีมที่เลือกไว้ทันที ก่อนหน้าเว็บขึ้นจอ (กันจอกระพริบ) -->
+  <script>
+    try { document.body.className = localStorage.getItem('castrol_theme') || 'dark-theme'; } catch (e) {}
+    setTimeout(function () { document.documentElement.classList.remove('app-booting'); }, 15000);
+  </script>
+  <!-- หน้าจอโหลด: แสดงจนกว่าเมนู/หน้าแรกตามสิทธิ์จะจัดเสร็จ -->
+  <div id="boot-loader" class="boot-loader" aria-live="polite">
+    <div class="brand-logo boot-logo">
+      <span class="logo-text-red">Castrol</span>
+      <span class="logo-text-green">Promo</span>
+    </div>
+    <span class="brand-sub">Nice Center Oil</span>
+    <span class="boot-spinner" aria-label="กำลังโหลด"></span>
+  </div>
   <!-- LOGIN OVERLAY (ลิงก์รายคน ?k=token จากชีต Tokens: owner = ดูทั้งหมด, sup = ทุกเขต, dsr = เขตตัวเอง) -->
   <div id="login-overlay" class="login-overlay">
     <div class="login-card">
@@ -1383,6 +1397,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Javascript entry point -->
-  <script type="module" src="app.js?v=20261210a"></script>
+  <script type="module" src="app.js?v=20261210c"></script>
 </body>
 </html>

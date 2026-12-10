@@ -3044,8 +3044,35 @@ textarea:focus {
 
   #claim-modal .form-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
+  }
+
+  /* iOS: ช่องวันที่มีความกว้างขั้นต่ำของตัวเอง ทำให้ล้นไปทับช่องมูลค่า */
+  #claim-modal .form-row > .form-group,
+  #claim-modal .input-with-symbol {
+    min-width: 0;
+  }
+
+  #claim-modal input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+  }
+
+  #claim-modal input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
+  #claim-modal input[type="number"] {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
 
   #claim-modal-form > .form-row:first-of-type {
@@ -3093,4 +3120,49 @@ textarea:focus {
   #claim-modal-submit-btn:disabled {
     opacity: 0.5;
   }
+}
+
+
+/* ==========================================
+   BOOT LOADER: ซ่อนหน้าเว็บจนกว่าเมนู/หน้าแรกตามสิทธิ์จะพร้อม (กันเมนูกระพริบ)
+   ========================================== */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background-color: var(--bg-app);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.25s ease, visibility 0s linear 0.25s;
+}
+
+html.app-booting .boot-loader {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: none;
+}
+
+html.app-booting .app-container {
+  visibility: hidden;
+}
+
+.boot-logo {
+  font-size: 26px;
+}
+
+.boot-spinner {
+  margin-top: 18px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--border-color);
+  border-top-color: var(--castrol-green);
+  animation: upload-spin 0.8s linear infinite;
 }

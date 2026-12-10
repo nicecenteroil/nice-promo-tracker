@@ -87,6 +87,7 @@ async function startApp() {
   if (window.lucide) {
     window.lucide.createIcons();
   }
+  finishBoot();
 
   // Auto-sync from Google Sheets if Web App URL is configured
   if (db.getGasUrl()) {
@@ -104,7 +105,13 @@ async function startApp() {
 // ==========================================
 // LOGIN (PIN) & เลือกเขต
 // ==========================================
+// เอาหน้าจอโหลดออก (หลังจัดเมนู/หน้าแรกตามสิทธิ์เสร็จ หรือเมื่อต้องแสดงหน้าเข้าสู่ระบบ)
+function finishBoot() {
+  document.documentElement.classList.remove('app-booting');
+}
+
 function showLogin(message) {
+  finishBoot();
   const overlay = document.getElementById('login-overlay');
   if (!overlay) return;
   overlay.classList.add('active');
