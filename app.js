@@ -1705,6 +1705,38 @@ function validateClaimAmountLimit() {
 // ==========================================
 // RECEIPT UPLOAD & COMPRESSION LOGIC
 // ==========================================
+// สถานะบนรูป: วงกลมหมุนระหว่างบีบอัด -> ติ๊กถูกเมื่อเสร็จ (แทนกล่องแจ้งเตือน)
+function setUploadStatus(previewContainerId, state, base64, submitBtnId) {
+  const box = document.getElementById(previewContainerId);
+  if (!box) return;
+  let badge = box.querySelector('.upload-status');
+  if (!badge) {
+    badge = document.createElement('span');
+    box.appendChild(badge);
+  }
+  let size = box.querySelector('.upload-size');
+  if (!size) {
+    size = document.createElement('span');
+    size.className = 'upload-size';
+    box.appendChild(size);
+  }
+  box.classList.toggle('is-compressing', state === 'loading');
+  if (state === 'loading') {
+    badge.className = 'upload-status loading';
+    badge.innerHTML = '<span class="upload-spinner"></span>';
+    size.textContent = '';
+  } else if (state === 'done') {
+    badge.className = 'upload-status done';
+    badge.innerHTML = '<i data-lucide="check"></i>';
+    size.textContent = base64 ? `${Math.round(base64.length * 0.75 / 1024)} KB` : '';
+    if (window.lucide) lucide.createIcons();
+  } else {
+    badge.remove();
+    size.remove();
+  }
+  const btn = submitBtnId ? document.getElementById(submitBtnId) : null;
+  if (btn) btn.disabled = state === 'loading';
+}
 function handleReceiptFileSelect(e) {
   if (e.target.files.length) {
     processReceiptFile(e.target.files[0]);
@@ -1721,16 +1753,16 @@ function processReceiptFile(file) {
   reader.onload = async (e) => {
     const rawBase64 = e.target.result;
     
-    showToast('กำลังบีบอัดรูปภาพ', 'บีบอัดและปรับคุณภาพภาพบิลให้เหมาะสม...', 'info');
-    uploadedReceiptBase64 = await compressImage(rawBase64, 800, 0.6);
-    
     document.getElementById('upload-prompt').style.display = 'none';
     const previewContainer = document.getElementById('receipt-preview-container');
     previewContainer.style.display = 'block';
+    document.getElementById('receipt-preview-img').src = rawBase64;
+    setUploadStatus('receipt-preview-container', 'loading', '');
+
+    uploadedReceiptBase64 = await compressImage(rawBase64, 800, 0.6);
     document.getElementById('receipt-preview-img').src = uploadedReceiptBase64;
-    
     document.getElementById('claim-receipt-input').removeAttribute('required');
-    showToast('บีบอัดสำเร็จ', 'ภาพถูกบีบอัดให้มีขนาดเล็กเหมาะสมเรียบร้อย', 'success');
+    setUploadStatus('receipt-preview-container', 'done', uploadedReceiptBase64);
   };
   reader.readAsDataURL(file);
 }
@@ -1742,6 +1774,7 @@ function resetReceiptUpload() {
   document.getElementById('upload-prompt').style.display = 'flex';
   document.getElementById('receipt-preview-container').style.display = 'none';
   document.getElementById('receipt-preview-img').src = '';
+  setUploadStatus('receipt-preview-container', 'clear', '');
 }
 
 // Claim form submit
@@ -1898,16 +1931,16 @@ function processDeliveryPhoto(file) {
   reader.onload = async (e) => {
     const rawBase64 = e.target.result;
     
-    showToast('กำลังบีบอัดรูปภาพ', 'บีบอัดคุณภาพรูปส่งมอบให้เบาลงเพื่อป้องกันระบบช้า...', 'info');
-    uploadedDeliveryPhotoBase64 = await compressImage(rawBase64, 800, 0.6);
-    
     document.getElementById('delivery-upload-prompt').style.display = 'none';
     const previewContainer = document.getElementById('delivery-preview-container');
     previewContainer.style.display = 'block';
+    document.getElementById('delivery-preview-img').src = rawBase64;
+    setUploadStatus('delivery-preview-container', 'loading', '');
+
+    uploadedDeliveryPhotoBase64 = await compressImage(rawBase64, 800, 0.6);
     document.getElementById('delivery-preview-img').src = uploadedDeliveryPhotoBase64;
-    
     document.getElementById('delivery-photo-input').removeAttribute('required');
-    showToast('บีบอัดสำเร็จ', 'ภาพส่งมอบถูกบีบอัดเรียบร้อย', 'success');
+    setUploadStatus('delivery-preview-container', 'done', uploadedDeliveryPhotoBase64);
   };
   reader.readAsDataURL(file);
 }
@@ -1919,6 +1952,7 @@ function resetDeliveryPhotoUpload() {
   document.getElementById('delivery-upload-prompt').style.display = 'flex';
   document.getElementById('delivery-preview-container').style.display = 'none';
   document.getElementById('delivery-preview-img').src = '';
+  setUploadStatus('delivery-preview-container', 'clear', '');
 }
 
 function handleDeliveryFormSubmit(e) {
@@ -2728,6 +2762,7 @@ function resetModalReceiptUpload() {
   document.getElementById('receipt-modal-upload-prompt').style.display = 'flex';
   document.getElementById('receipt-modal-preview-container').style.display = 'none';
   document.getElementById('receipt-modal-preview-img').src = '';
+  setUploadStatus('receipt-modal-preview-container', 'clear', '', 'claim-modal-submit-btn');
 }
 
 function handleModalReceiptFileSelect(e) {
@@ -2746,16 +2781,16 @@ function processModalReceiptFile(file) {
   reader.onload = async (e) => {
     const rawBase64 = e.target.result;
     
-    showToast('กำลังบีบอัดรูปภาพ', 'บีบอัดและปรับคุณภาพภาพบิลให้เหมาะสม...', 'info');
-    uploadedModalReceiptBase64 = await compressImage(rawBase64, 800, 0.6);
-    
     document.getElementById('receipt-modal-upload-prompt').style.display = 'none';
     const previewContainer = document.getElementById('receipt-modal-preview-container');
     previewContainer.style.display = 'block';
+    document.getElementById('receipt-modal-preview-img').src = rawBase64;
+    setUploadStatus('receipt-modal-preview-container', 'loading', '', 'claim-modal-submit-btn');
+
+    uploadedModalReceiptBase64 = await compressImage(rawBase64, 800, 0.6);
     document.getElementById('receipt-modal-preview-img').src = uploadedModalReceiptBase64;
-    
     document.getElementById('claim-modal-receipt-input').removeAttribute('required');
-    showToast('บีบอัดสำเร็จ', 'ภาพถูกบีบอัดเรียบร้อย', 'success');
+    setUploadStatus('receipt-modal-preview-container', 'done', uploadedModalReceiptBase64, 'claim-modal-submit-btn');
   };
   reader.readAsDataURL(file);
 }
