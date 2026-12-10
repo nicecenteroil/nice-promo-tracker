@@ -3166,3 +3166,29 @@ html.app-booting .app-container {
   border-top-color: var(--castrol-green);
   animation: upload-spin 0.8s linear infinite;
 }
+
+/* TOAST: จางหายก่อนลบ (ใช้กับตัวจับเวลา 5 วินาทีใน showToast) */
+.toast.toast-hide {
+  opacity: 0;
+  transform: translateX(40px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+
+/* ปุ่มแก้ไข/ลบ ใบเบิก (ภูม/เฟิร์น) ในสมุดบัญชี */
+.claim-admin-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.claim-admin-actions .btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+#claim-admin-modal {
+  z-index: 120;
+}

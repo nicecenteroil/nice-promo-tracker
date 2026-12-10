@@ -433,7 +433,8 @@ export function removeEnrollment(id) {
  */
 export function getTransactions() {
   const earnRows = getLedger()
-    .filter(r => r.entryType !== 'SPEND')
+    // รายการกลับบัญชีจากการแก้/ยกเลิกใบเบิก แสดงที่แถวใบเบิกแทน
+    .filter(r => r.entryType !== 'SPEND' && r.source !== 'CLAIM_EDIT' && r.source !== 'CLAIM_VOID')
     .map(r => ({
       id: r.id,
       customerId: r.customerId,
@@ -468,6 +469,9 @@ export function getTransactions() {
     deliveryPhotoUrl: c.deliveryPhotoUrl,
     deliveryDate: c.deliveryDate,
     rejectReason: c.rejectReason,
+    adminNote: c.adminNote || '',
+    voidReason: c.voidReason || '',
+    voidedBy: c.voidedBy || '',
     overflowAmount: Number(c.overflowAmount || 0)
   }));
 
@@ -925,6 +929,104 @@ export function approveClaim(claimId) {
 
   postToCloud({ action: 'approveClaim', id: claim.id, updates, spendEntry });
   return true;
+}
+
+// ---- แก้ไข / ยกเลิกใบเบิกที่อนุมัติแล้ว (ภูม/เฟิร์น) ----
+// ไม่ลบแถวบัญชี: กลับรายการ SPEND เดิม (REVERSAL) แล้วลง SPEND ใหม่ถ้ายอด/วันที่เปลี่ยน
+function activeSpendsOf(ledger, claimId) {
+  const reversed = new Set(ledger.filter(r => r.entryType === 'REVERSAL').map(r => String(r.refId)));
+  return ledger.filter(r => r.entryType === 'SPEND' && String(r.refId) === String(claimId) && !reversed.has(String(r.id)));
+}
+
+function reversalRows(spends, source, note, by, at) {
+  return spends.map(s => ({
+    id: `REV_${s.id}`,
+    customerId: s.customerId,
+    dsrId: s.dsrId,
+    periodKey: s.periodKey,
+    date: s.date,
+    entryType: 'REVERSAL',
+    amount: -Number(s.amount || 0),
+    refId: s.id,
+    source,
+    note,
+    createdBy: by,
+    createdAt: at
+  }));
+}
+
+const EDITABLE_CLAIM_STATUSES = ['approved_delivery', 'delivered'];
+
+export function editApprovedClaim(claimId, changes, note) {
+  const claims = getClaims();
+  const idx = claims.findIndex(c => c.id === claimId);
+  if (idx === -1 || !EDITABLE_CLAIM_STATUSES.includes(claims[idx].status)) return { ok: false, error: 'แก้ไขได้เฉพาะใบเบิกที่อนุมัติแล้ว' };
+  const claim = claims[idx];
+  const newAmount = Math.round(Number(changes.amount || 0));
+  if (!(newAmount > 0)) return { ok: false, error: 'มูลค่าต้องมากกว่า 0' };
+
+  const by = currentUserLabel();
+  const at = nowIso();
+  const newDate = changes.date || claim.date;
+  const description = String(changes.description || claim.description).trim();
+  const oldAmount = Math.round(Number(claim.amount || 0));
+  const parts = [];
+  if (newAmount !== oldAmount) parts.push(`ยอด ${oldAmount.toLocaleString('th-TH')} → ${newAmount.toLocaleString('th-TH')} ฿`);
+  if (newDate !== claim.date) parts.push(`วันที่ ${claim.date} → ${newDate}`);
+  if (description !== claim.description) parts.push('แก้รายละเอียด');
+  if (!parts.length && !String(note || '').trim()) return { ok: false, error: 'ไม่มีอะไรเปลี่ยน' };
+  const line = `${at.slice(0, 10)} ${by}: ${parts.join(', ') || 'แก้ไข'}${note ? ` (${String(note).trim()})` : ''}`;
+  const adminNote = claim.adminNote ? `${claim.adminNote}\n${line}` : line;
+
+  const updates = { date: newDate, description, amount: newAmount, adminNote };
+  let newSpendId = '';
+  const entries = [];
+  if (newAmount !== oldAmount || newDate !== claim.date) {
+    const ledger = getLedger();
+    entries.push(...reversalRows(activeSpendsOf(ledger, claimId), 'CLAIM_EDIT', 'แก้ไขใบเบิก', by, at));
+    newSpendId = `SPEND_${claim.id}_${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+    entries.push({
+      id: newSpendId,
+      customerId: claim.customerId,
+      dsrId: claim.dsrId,
+      periodKey: periodKeyFromDate(newDate),
+      date: newDate,
+      entryType: 'SPEND',
+      amount: -newAmount,
+      refId: claim.id,
+      source: 'CLAIM',
+      note: description,
+      createdBy: by,
+      createdAt: at
+    });
+    saveLedger(ledger.concat(entries));
+  }
+  claims[idx] = { ...claim, ...updates };
+  saveClaims(claims);
+
+  postToCloud({ action: 'editApprovedClaim', id: claimId, updates, newSpendId });
+  return { ok: true };
+}
+
+export function voidClaim(claimId, reason) {
+  const voidReason = String(reason || '').trim();
+  if (!voidReason) return { ok: false, error: 'ต้องใส่หมายเหตุการลบ' };
+  const claims = getClaims();
+  const idx = claims.findIndex(c => c.id === claimId);
+  if (idx === -1 || !EDITABLE_CLAIM_STATUSES.includes(claims[idx].status)) return { ok: false, error: 'ลบได้เฉพาะใบเบิกที่อนุมัติแล้ว' };
+
+  const by = currentUserLabel();
+  const at = nowIso();
+  const ledger = getLedger();
+  const entries = reversalRows(activeSpendsOf(ledger, claimId), 'CLAIM_VOID', `ยกเลิกใบเบิก: ${voidReason}`, by, at);
+  saveLedger(ledger.concat(entries));
+
+  const updates = { status: 'voided', voidReason, voidedAt: at, voidedBy: by };
+  claims[idx] = { ...claims[idx], ...updates };
+  saveClaims(claims);
+
+  postToCloud({ action: 'voidClaim', id: claimId, updates });
+  return { ok: true };
 }
 
 export function rejectClaim(claimId, reason) {

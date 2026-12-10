@@ -1353,9 +1353,13 @@ window.openLedger = function(customerId) {
           deliveryLink = `<button class="btn btn-sm btn-text p-0 text-success font-semibold ml-2" style="font-size:11px;" onclick="openLightbox('${t.deliveryPhotoUrl}', 'ภาพส่งมอบของแถม: ${t.description}')">📸 ดูรูปส่งมอบ</button>`;
         }
         
-        claimCol = `<span class="text-warning font-semibold">-${t.promoVal.toLocaleString('th-TH')} ฿</span><br><div class="flex-align gap-2 mt-1">${receiptLink} ${deliveryLink}</div>`;
+        claimCol = t.status === 'voided'
+          ? `<span class="text-muted" style="text-decoration: line-through;">-${t.promoVal.toLocaleString('th-TH')} ฿</span><br><div class="flex-align gap-2 mt-1">${receiptLink}</div>`
+          : `<span class="text-warning font-semibold">-${t.promoVal.toLocaleString('th-TH')} ฿</span><br><div class="flex-align gap-2 mt-1">${receiptLink} ${deliveryLink}</div>`;
         
-        if (t.status === 'approved_delivery') {
+        if (t.status === 'voided') {
+          statusHtml = `<span class="status-tag rejected">ลบแล้ว</span>`;
+        } else if (t.status === 'approved_delivery') {
           statusHtml = `<span class="status-tag approved_delivery">อนุมัติแล้ว/รอส่งมอบ</span>`;
         } else if (t.status === 'delivered') {
           statusHtml = `<span class="status-tag delivered">ส่งมอบสำเร็จ</span>`;
@@ -1363,6 +1367,13 @@ window.openLedger = function(customerId) {
           statusHtml = `<span class="status-tag pending">รอตรวจบิล</span>`;
         } else if (t.status === 'rejected') {
           statusHtml = `<span class="status-tag rejected" title="เหตุผล: ${t.rejectReason || ''}">ปฏิเสธบิล ⚠️</span>`;
+        }
+        // ภูม/เฟิร์น: แก้ไข / ลบ ใบเบิกที่อนุมัติแล้ว
+        if (db.isOwner() && (t.status === 'approved_delivery' || t.status === 'delivered')) {
+          statusHtml += `<div class="claim-admin-actions">
+              <button type="button" class="btn btn-sm btn-secondary" title="แก้ไขใบเบิก" onclick="event.stopPropagation(); openClaimAdminModal('${t.id}', 'edit')"><i data-lucide="pencil" style="width:12px;height:12px;"></i> แก้ไข</button>
+              <button type="button" class="btn btn-sm btn-secondary text-danger" title="ลบใบเบิก" onclick="event.stopPropagation(); openClaimAdminModal('${t.id}', 'void')"><i data-lucide="trash-2" style="width:12px;height:12px;"></i> ลบ</button>
+            </div>`;
         }
       }
 
@@ -1375,7 +1386,13 @@ window.openLedger = function(customerId) {
         cursorClass = 'clickable-ledger-item';
       }
 
-      const formattedDesc = formatLedgerDescription(t.description);
+      let formattedDesc = formatLedgerDescription(t.description);
+      if (t.type === 'claim' && t.status === 'voided') {
+        formattedDesc += `\nลบโดย ${t.voidedBy || '-'}: ${t.voidReason || ''}`;
+      }
+      if (t.type === 'claim' && t.adminNote) {
+        formattedDesc += `\nแก้ไข: ${t.adminNote.split('\n').join(' / ')}`;
+      }
       const descLines = formattedDesc.split('\n').filter(Boolean);
       const descHtml = descLines.length > 1
         ? `<div class="font-semibold text-xs ${cursorClass}" ${clickAttr}>${descLines[0]}</div>
@@ -1398,6 +1415,8 @@ window.openLedger = function(customerId) {
       ledgerTbody.appendChild(row);
     });
   }
+
+  if (window.lucide) window.lucide.createIcons();
 
   // แท็บ: เปิดมาที่ประวัติบัญชีเสมอ พร้อมจำนวนรายการ
   const monthlyGroups = new Set(db.getSalesSummary(customerId).map(r => r.groupKey)).size;
@@ -2394,7 +2413,7 @@ function showToast(title, message, type = 'info') {
   const container = document.getElementById('toast-container');
   if (!container) return;
 
-  const toastId = 'toast-' + Date.now();
+  const toastId = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
   
   let iconName = 'info';
   if (type === 'success') iconName = 'check-circle';
@@ -2422,14 +2441,16 @@ function showToast(title, message, type = 'info') {
     window.lucide.createIcons();
   }
 
-  // Auto remove toast after 4.5 seconds
+  // แสดงไม่เกิน 3 กล่องพร้อมกัน (เอากล่องเก่าสุดออก)
+  while (container.children.length > 3) container.firstElementChild.remove();
+
+  // หายเองหลัง 5 วินาที (ไม่พึ่ง animationend ซึ่ง Safari บางครั้งไม่ส่ง ทำให้กล่องค้าง)
   setTimeout(() => {
     const el = document.getElementById(toastId);
-    if (el) {
-      el.style.animation = 'slideIn 0.3s reverse';
-      el.addEventListener('animationend', () => el.remove());
-    }
-  }, 4500);
+    if (!el) return;
+    el.classList.add('toast-hide');
+    setTimeout(() => el.remove(), 350);
+  }, 5000);
 }
 
 // ==========================================
@@ -3084,3 +3105,62 @@ function setupMobileNav() {
   });
   window.addEventListener('resize', () => { if (window.innerWidth > 768) closeMobileSheet(); });
 }
+
+
+// ==========================================
+// แก้ไข / ลบ ใบเบิกที่อนุมัติแล้ว (เฉพาะภูม/เฟิร์น)
+// ==========================================
+let claimAdminCustomerId = '';
+
+window.openClaimAdminModal = function(claimId, mode) {
+  if (!db.isOwner()) return;
+  const claim = db.getClaims().find(c => c.id === claimId);
+  if (!claim) return;
+  claimAdminCustomerId = claim.customerId;
+  const isVoid = mode === 'void';
+  document.getElementById('claim-admin-id').value = claimId;
+  document.getElementById('claim-admin-mode').value = mode;
+  document.getElementById('claim-admin-title').innerText = isVoid ? 'ลบใบเบิกของแถม' : 'แก้ไขใบเบิกของแถม';
+  document.getElementById('claim-admin-sub').innerText = `${claim.description} · ${Math.round(Number(claim.amount || 0)).toLocaleString('th-TH')} ฿ · ${formatThaiDate(claim.date)}`;
+  document.getElementById('claim-admin-edit-fields').style.display = isVoid ? 'none' : 'block';
+  document.getElementById('claim-admin-date').value = claim.date || '';
+  document.getElementById('claim-admin-amount').value = Math.round(Number(claim.amount || 0));
+  document.getElementById('claim-admin-desc').value = claim.description || '';
+  const noteEl = document.getElementById('claim-admin-note');
+  noteEl.value = '';
+  noteEl.required = isVoid;
+  noteEl.placeholder = isVoid ? 'เช่น เซลล์เบิกซ้ำ / ลูกค้ายกเลิกของ' : 'ไม่บังคับ เช่น แก้ยอดตามบิลจริง';
+  document.getElementById('claim-admin-note-label').innerHTML = isVoid ? 'หมายเหตุการลบ <span class="required">*</span>' : 'หมายเหตุ';
+  document.getElementById('claim-admin-void-hint').style.display = isVoid ? 'block' : 'none';
+  document.getElementById('claim-admin-error').innerText = '';
+  const submitBtn = document.getElementById('claim-admin-submit');
+  submitBtn.className = isVoid ? 'btn btn-danger' : 'btn btn-success';
+  submitBtn.innerText = isVoid ? 'ลบใบเบิก' : 'บันทึกการแก้ไข';
+  openModal('claim-admin-modal');
+};
+
+function handleClaimAdminSubmit(e) {
+  e.preventDefault();
+  const claimId = document.getElementById('claim-admin-id').value;
+  const mode = document.getElementById('claim-admin-mode').value;
+  const note = document.getElementById('claim-admin-note').value.trim();
+  const errEl = document.getElementById('claim-admin-error');
+  let res;
+  if (mode === 'void') {
+    if (!note) { errEl.innerText = 'ใส่หมายเหตุการลบก่อน'; return; }
+    res = db.voidClaim(claimId, note);
+  } else {
+    res = db.editApprovedClaim(claimId, {
+      date: document.getElementById('claim-admin-date').value,
+      amount: document.getElementById('claim-admin-amount').value,
+      description: document.getElementById('claim-admin-desc').value
+    }, note);
+  }
+  if (!res.ok) { errEl.innerText = res.error || 'บันทึกไม่สำเร็จ'; return; }
+  closeModal('claim-admin-modal');
+  showToast(mode === 'void' ? 'ลบใบเบิกแล้ว' : 'แก้ไขใบเบิกแล้ว', mode === 'void' ? 'คืนยอดเข้าเงินสะสมของร้านแล้ว' : 'ปรับยอดในสมุดบัญชีแล้ว', 'success');
+  refreshAllActiveViews();
+  if (claimAdminCustomerId) openLedger(claimAdminCustomerId);
+}
+
+document.getElementById('claim-admin-form')?.addEventListener('submit', handleClaimAdminSubmit);
